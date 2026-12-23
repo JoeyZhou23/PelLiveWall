@@ -839,7 +839,7 @@ function changeViewMode(s,mode){
   if(wasSplit===(s.viewMode!=='full'))return;
   populateQuality(s);
   const chosen=s.viewMode==='full'?chooseStream(s.streams,s.mainQuality):chooseSplitStream(s.streams,s.splitQuality);
-  if(chosen)loadStream(s,chosen);
+  if(chosen)loadStreamBest(s,chosen);
 }
 function createTile(key,index,roomSession){const ref=refParts(key);
   const tile=document.createElement('article');tile.className='tile';tile.innerHTML=`<div class="tilebar"><span class="tile-index">0${index+1}</span><span class="platform">${PLATFORM_LABELS[ref.platform]}</span><a class="anchor-profile" target="_blank" rel="noopener" aria-label="打开主播原直播间"><span class="avatar-fallback" aria-hidden="true">播</span><img class="anchor-avatar" alt="" referrerpolicy="no-referrer" hidden></a><div class="room-identity"><a class="anchor-name" target="_blank" rel="noopener">正在获取主播…</a><span class="room-name">公开直播间</span></div><span class="status">解析中</span><button class="refresh icon-control" type="button" title="重新连接" aria-label="重新连接"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5"/></svg></button><button class="close" title="移除这个窗口" aria-label="移除这个窗口">×</button></div><div class="video-wrap" tabindex="0" aria-label="直播画面，空格播放或暂停"><video playsinline webkit-playsinline muted></video><div class="video-overlay"><span class="loader"></span><span class="tile-error" hidden></span></div><div class="controls" role="group" aria-label="播放器操作"><button class="primary-control pause icon-control" type="button" aria-label="播放"></button><button class="mute icon-control" type="button" aria-label="开启声音"></button><span class="control-spacer"></span><select class="quality-select" aria-label="清晰度"><option>等待解析</option></select><button class="refresh-float" type="button">重连</button><button class="remove-float" type="button">移除</button><a class="interaction-link" target="_blank" rel="noopener" title="在新标签页打开原直播间" aria-label="原站互动"><span class="interaction-label">原站互动</span> <span class="interaction-arrow" aria-hidden="true">↗</span></a><button class="fullscreen icon-control" type="button" title="全屏" aria-label="全屏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button></div></div><span class="size-label" hidden></span><span class="resize-handle" role="button" tabindex="0" aria-label="调整窗口大小，方向键调整，回车恢复自动尺寸" title="拖动调整大小"></span>`;
@@ -869,7 +869,7 @@ function createTile(key,index,roomSession){const ref=refParts(key);
   tile.querySelector('.close').onclick=()=>removeTile(s);tile.querySelector('.remove-float').onclick=()=>removeTile(s);
   tile.querySelector('.pause').onclick=()=>{togglePlayback(s);s.showControls()};
   tile.querySelector('.mute').onclick=()=>toggleRoomMute(s);
-  s.quality.onchange=()=>{const next=s.streams.find(x=>x.id===s.quality.value);if(next)loadStream(s,next)};
+  s.quality.onchange=()=>{const next=s.streams.find(x=>x.id===s.quality.value);if(next)loadStreamBest(s,next)};
   tile.querySelector('.refresh').onclick=()=>resolveTile(s,true);tile.querySelector('.refresh-float').onclick=()=>resolveTile(s,true);
   tile.querySelector('.fullscreen').onclick=()=>toggleFullscreen(tile);
   return s;
@@ -929,7 +929,7 @@ async function resolveTile(s,refresh=false,{preservePlayback=false}={}){
     if(!s.split&&s.viewMode!=='full'){reportFault('split_missing',s,'resolver_response_without_split');toast('当前直播不支持拆分，已恢复完整画面')}
     applyViewMode(s,s.viewMode);
     populateQuality(s);const chosen=s.viewMode==='full'?chooseStream(s.streams,s.mainQuality):chooseSplitStream(s.streams,s.splitQuality);
-    loadStream(s,chosen,{play:!preservePlayback||s.wantsPlayback!==false});s.quality.title=`${s.streams.length} 档 · ${chosen.host||'CDN'}`;
+    loadStreamBest(s,chosen,{play:!preservePlayback||s.wantsPlayback!==false});s.quality.title=`${s.streams.length} 档 · ${chosen.host||'CDN'}`;
     return true;
   }catch(error){
     if(request.signal.aborted||s.disposed||s.request!==request)return false;
@@ -945,6 +945,58 @@ async function resolveTile(s,refresh=false,{preservePlayback=false}={}){
     if(s.anchorName.textContent==='正在获取主播…')s.anchorName.textContent='直播信息加载失败';
     s.errorEl.textContent=copy.message;s.errorEl.hidden=false;s.quality.title=copy.status;setStatus(s,copy.status);return false;
   }finally{if(s.request===request)s.request=null}
+}
+// ---- 斗鱼多线路择优 ----
+// 斗鱼会按访问 IP 下发不同 CDN 线路，不同线路的到达节奏差别很大（有的均匀，有的突发）。
+// 浏览器侧对候选线路做一次短时探测：同时读取 1.4 秒，比较首包耗时与数据块到达间隔，
+// 选最平滑的一条播放；探测结果按 URL 缓存 5 分钟，避免重连时反复探测。
+const lineProbeCache=new Map();
+const LINE_PROBE_MS=1400,LINE_CACHE_MS=5*60*1000;
+async function probeLine(url){
+  const cached=lineProbeCache.get(url);
+  if(cached&&performance.now()-cached.at<LINE_CACHE_MS)return cached.result;
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),LINE_PROBE_MS+1200);
+  const started=performance.now();
+  let ttf=0,bytes=0,gaps=0,maxGap=0,last=0;
+  try{
+    const res=await fetch(url,{signal:ctrl.signal,mode:'cors',cache:'no-store'});
+    if(!res.ok||!res.body)throw Error('bad response');
+    const reader=res.body.getReader();
+    const deadline=started+LINE_PROBE_MS;
+    while(performance.now()<deadline){
+      const {done,value}=await reader.read();
+      if(done)break;
+      const now=performance.now();
+      if(!ttf)ttf=now-started;
+      const size=value?.length||0;
+      if(bytes>0){const gap=now-last;if(gap>maxGap)maxGap=gap;if(gap>120)gaps++}
+      bytes+=size;last=now;
+    }
+    try{await reader.cancel()}catch{}
+  }catch{}
+  finally{clearTimeout(timer);try{ctrl.abort()}catch{}}
+  const result=bytes>=4000?{ok:true,ttf,bytes,gaps,maxGap,score:maxGap+gaps*220+ttf*0.35}:{ok:false};
+  lineProbeCache.set(url,{at:performance.now(),result});
+  return result;
+}
+async function pickBestLine(urls){
+  if(urls.length<2||typeof fetch!=='function')return '';
+  const results=await Promise.all(urls.map(url=>probeLine(url).catch(()=>({ok:false}))));
+  let best='',bestScore=Infinity;
+  results.forEach((r,i)=>{if(r.ok&&r.score<bestScore){best=urls[i];bestScore=r.score}});
+  return best;
+}
+async function loadStreamBest(s,stream,{play=true}={}){
+  if(stream.type!=='flv'||stream.proxied)return loadStream(s,stream,{play});
+  const urls=(Array.isArray(stream.urls)?stream.urls:[]).filter(u=>typeof u==='string'&&/^https?:\/\//i.test(u));
+  if(urls.length<2)return loadStream(s,stream,{play});
+  const seq=(s.lineSeq=(s.lineSeq||0)+1);
+  setStatus(s,'选择线路');
+  const picked=await pickBestLine(urls);
+  if(s.disposed||s.lineSeq!==seq)return;
+  const url=picked||urls[0];
+  return loadStream(s,{...stream,url,lineUrls:urls,lineIndex:Math.max(0,urls.indexOf(url))},{play});
 }
 function loadStream(s,stream,{play=true}={}){
   if(stream.type==='flv'&&!canPlayFlv()){
@@ -963,10 +1015,19 @@ function loadStream(s,stream,{play=true}={}){
     else{s.wantsPlayback=false;applyAudio(s);setStatus(s,'已暂停');syncPlaybackButton(s)}
     return;
   }
-  const engine=mpegts.createPlayer({type:'flv',isLive:true,url:stream.url,cors:true},{enableWorker:true,enableWorkerForMSE:false,enableStashBuffer:s.platform==='douyu',stashInitialSize:s.platform==='douyu'?384*1024:undefined,lazyLoad:false});
+  const engine=mpegts.createPlayer({type:'flv',isLive:true,url:stream.url,cors:true},{enableWorker:true,enableWorkerForMSE:false,enableStashBuffer:s.platform==='douyu',stashInitialSize:s.platform==='douyu'?768*1024:undefined,lazyLoad:false,liveBufferLatencyChasing:false});
   s.engine=engine;
   engine.on(mpegts.Events.ERROR,(_type,detail)=>{
     if(s.engine!==engine||s.disposed)return;
+    const lineUrls=stream.lineUrls||[];
+    const nextLine=(stream.lineIndex??-1)+1;
+    if(!stream.proxied&&nextLine>0&&nextLine<lineUrls.length){
+      // 当前线路失败，换下一条候选线路再试。
+      reportFault('playback_line_fallback',s,`line ${nextLine}/${lineUrls.length} ${detail}`);
+      const next={...stream,url:lineUrls[nextLine],lineIndex:nextLine};
+      setTimeout(()=>{if(!s.disposed&&s.engine===engine&&s.selected===stream)loadStream(s,next,{play:s.wantsPlayback!==false})},0);
+      return;
+    }
     if(!stream.proxied&&/^https?:\/\//i.test(stream.url||'')){
       // Direct CDN may block cross-origin requests; fall back to the same-origin stream proxy once.
       const proxy={...stream,url:`/proxy/stream?url=${encodeURIComponent(stream.url)}&platform=${encodeURIComponent(s.platform)}`,proxied:true};
