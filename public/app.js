@@ -1,5 +1,5 @@
 'use strict';
-const state={titlesHidden:false,columns:loadColumns(),activePanel:null,pageFullscreen:null,tiles:[],history:loadHistory(),presets:[],sizes:loadSizes(),audio:loadAudio(),masterVolume:1,masterMuted:true,toastTimer:null,refreshingAll:false};
+const state={titlesHidden:false,columns:loadColumns(),activePanel:null,pageFullscreen:null,tiles:[],history:loadHistory(),presets:[],presetsCollapsed:loadPresetCollapsed(),presetStatus:null,presetPolling:false,presetCheckedAt:0,presetPollTimer:null,sizes:loadSizes(),audio:loadAudio(),masterVolume:1,masterMuted:true,toastTimer:null,refreshingAll:false};
 if(Number.isFinite(Number(state.audio.masterVolume)))state.masterVolume=Math.max(0,Math.min(1,Number(state.audio.masterVolume)));
 if(typeof state.audio.masterMuted==='boolean')state.masterMuted=state.audio.masterMuted;
 const $=s=>document.querySelector(s);
@@ -19,6 +19,7 @@ function loadHistory(){
 }
 function loadSizes(){try{const value=JSON.parse(localStorage.getItem('pel-watch-sizes-v1')||'{}');return Object.fromEntries(Object.entries(value||{}).filter(([,width])=>Number.isFinite(width)&&width>=300&&width<=1200))}catch{return{}}}
 function loadColumns(){try{const value=Number(localStorage.getItem('pel-watch-columns-v1'));return Number.isInteger(value)&&value>=1&&value<=4?value:0}catch{return 0}}
+function loadPresetCollapsed(){try{return localStorage.getItem('pel-preset-collapsed-v1')==='1'}catch{return false}}
 function storeLocal(key,value){try{localStorage.setItem(key,JSON.stringify(value))}catch{toast('本机记录未能保存，当前页面仍可使用')}}
 function loadAudio(){try{const value=JSON.parse(localStorage.getItem('pel-watch-audio-v1')||'{}');return value&&typeof value==='object'?value:{}}catch{return{}}}
 function saveHistory(){state.history=state.history.slice(0,30);storeLocal('pel-watch-history-v2',state.history);renderHistory()}
@@ -1071,26 +1072,86 @@ function renderHistory(){
   }
   renderPresets();
 }
+function presetState(key){
+  const status=state.presetStatus?.[key];
+  if(!status)return {state:state.presetStatus?'unknown':'checking',label:state.presetStatus?'未知':'检测中',detail:''};
+  if(status.live===true)return {state:'live',label:'直播中',detail:status.title||''};
+  if(status.live===false)return {state:'offline',label:'未开播',detail:''};
+  return {state:'unknown',label:'状态未知',detail:status.error||''};
+}
 function renderPresets(){
   const section=$('#presetSection'),list=$('#presetList');
   if(!section||!list)return;
   if(!state.presets.length){section.hidden=true;return}
-  section.hidden=false;list.replaceChildren();
+  section.hidden=false;
+  section.dataset.collapsed=String(state.presetsCollapsed);
+  const toggle=$('#presetToggle');
+  if(toggle)toggle.setAttribute('aria-expanded',String(!state.presetsCollapsed));
+  list.hidden=state.presetsCollapsed;
+  const summary=$('#presetSummary');
+  if(summary){
+    if(!state.presetStatus&&state.presetPolling){summary.hidden=false;summary.textContent='检测中…';summary.dataset.tone='muted'}
+    else if(state.presetStatus){
+      const liveCount=state.presets.filter(item=>state.presetStatus[item.key]?.live===true).length;
+      summary.hidden=false;
+      summary.textContent=liveCount?`${liveCount} 路直播中`:'均未开播';
+      summary.dataset.tone=liveCount?'live':'muted';
+    }else{summary.hidden=true;summary.textContent=''}
+  }
+  const openAll=$('#openAllPresets');
+  if(openAll)openAll.disabled=state.presets.every(item=>state.tiles.some(s=>s.key===item.key));
+  if(state.presetsCollapsed){list.replaceChildren();return}
+  list.replaceChildren();
   for(const item of state.presets){
-    const ref=refParts(item.key),active=state.tiles.some(s=>s.key===item.key);
-    const row=document.createElement('div');row.className='history-item preset-item';
+    const ref=refParts(item.key),active=state.tiles.some(s=>s.key===item.key),st=presetState(item.key);
+    const row=document.createElement('div');row.className='history-item preset-item';row.dataset.live=String(st.state==='live');
     const platform=document.createElement('span');platform.className='history-platform';platform.textContent=PLATFORM_LABELS[ref.platform];
     const identity=document.createElement('div');identity.className='history-identity';
+    const nameRow=document.createElement('div');nameRow.className='preset-name-row';
     const name=document.createElement('strong');name.className='history-name';name.textContent=item.name;name.title=item.name;
+    const stateEl=document.createElement('span');stateEl.className='preset-state';stateEl.dataset.state=st.state;stateEl.textContent=st.label;
+    if(st.detail)stateEl.title=st.detail;
+    nameRow.append(name,stateEl);
     const room=document.createElement('small');room.textContent=`房间 ${ref.room}`;room.title=room.textContent;
-    identity.append(name,room);
+    identity.append(nameRow,room);
     const button=document.createElement('button');button.type='button';button.textContent=active?'已添加':'+ 添加';button.disabled=active;
     button.setAttribute('aria-label',`${active?'已添加':'添加'}${PLATFORM_LABELS[ref.platform]}直播间：${item.name}`);
     button.onclick=()=>{if(addRooms([item.key]))$('#roomInput').focus({preventScroll:true})};
     row.append(platform,identity,button);list.append(row);
   }
-  const openAll=$('#openAllPresets');
-  if(openAll)openAll.disabled=state.presets.every(item=>state.tiles.some(s=>s.key===item.key));
+}
+// 18:00–24:00 每 10 分钟轮询一次；00:00–18:00 每小时一次，并在 18:00 整点切入高频。
+function presetPollDelay(){
+  const now=new Date();
+  if(now.getHours()>=18)return 10*60*1000;
+  const next=new Date(now);next.setHours(18,0,0,0);
+  return Math.max(60*1000,Math.min(60*60*1000,next-now));
+}
+function schedulePresetPoll(){
+  clearTimeout(state.presetPollTimer);
+  state.presetPollTimer=setTimeout(()=>{
+    if(document.hidden){schedulePresetPoll();return}
+    refreshPresetStatuses();
+  },presetPollDelay());
+}
+async function refreshPresetStatuses(){
+  if(state.presetPolling||!state.presets.length)return;
+  state.presetPolling=true;renderPresets();
+  try{
+    const keys=state.presets.map(item=>item.key).join(',');
+    const response=await fetch(`/api/live-status?rooms=${encodeURIComponent(keys)}`,{cache:'no-store'});
+    if(response.ok){
+      const data=await response.json();
+      if(data&&data.rooms&&typeof data.rooms==='object')state.presetStatus=data.rooms;
+      state.presetCheckedAt=Date.now();
+    }
+  }catch{}
+  finally{state.presetPolling=false;renderPresets();schedulePresetPoll()}
+}
+function togglePresetCollapsed(){
+  state.presetsCollapsed=!state.presetsCollapsed;
+  try{localStorage.setItem('pel-preset-collapsed-v1',state.presetsCollapsed?'1':'0')}catch{}
+  renderPresets();
 }
 async function loadPresets(){
   try{
@@ -1108,6 +1169,7 @@ async function loadPresets(){
       state.presets.push({key,name:String(item.name||refParts(key).room)});
     }
     renderPresets();
+    if(state.presets.length)refreshPresetStatuses();
   }catch{}
 }
 function setPageFullscreen(target){
@@ -1159,6 +1221,8 @@ $('#panelBackdrop').onclick=()=>setToolPanel(null,{restoreFocus:true});
 $('#layoutMenu').querySelectorAll('[data-columns]').forEach(button=>button.onclick=()=>selectLayout(Number(button.dataset.columns)));
 $('#compactLayout').onclick=compactLayout;
 $('#add-form').onsubmit=e=>{e.preventDefault();addRoom()};$('#clearInput').onclick=clearRoomInput;$('#master-range').oninput=e=>setMasterVolume(e.target.value);$('#master-number').onchange=e=>setMasterVolume(e.target.value);setupMasterMuteButton();$('#fullscreenAll').onclick=()=>{setToolPanel(null);toggleFullscreen(document.documentElement)};document.addEventListener('fullscreenchange',()=>{syncFullscreenButton();fitTiles()});syncFullscreenButton();$('#clearHistory').onclick=()=>{state.history=[];saveHistory();toast('已清除全部观看历史')};
+$('#presetToggle').onclick=togglePresetCollapsed;
+$('#openAllPresets').onclick=()=>{const keys=state.presets.map(item=>item.key);if(!keys.length)return;addRooms(keys)};
 $('#roomInput').addEventListener('paste',preservePastedLines);
 $('#master-number').addEventListener('input',e=>setMasterVolume(e.target.value));$('#mixerList').addEventListener('input',e=>{if(!e.target.classList.contains('mixer-number'))return;const row=e.target.closest('.mixer-row'),room=state.tiles.find(s=>s.key===row?.dataset.roomKey);if(room)setRoomVolume(room,e.target.value)});
 // iOS usually leaves the layout viewport intact when its keyboard appears.
@@ -1201,6 +1265,6 @@ if(queryRooms.length){
   else start(queryRooms,querySessions);
 }
 else setToolPanel('add');
-document.addEventListener('visibilitychange',()=>{if(document.hidden)playbackGuard=null});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){playbackGuard=null;return}if(state.presets.length&&Date.now()-state.presetCheckedAt>=presetPollDelay())refreshPresetStatuses()});
 document.addEventListener('keydown',handleToolKeydown);
 document.addEventListener('click',handleToolOutsideClick);

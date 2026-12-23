@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { ResolveError, UA, request } from './lib/http.js';
 import { isPlatform, resolveRoom } from './lib/resolve.js';
+import { resolveStatuses } from './lib/status.js';
 import { expandDouyin } from './lib/douyin.js';
 import { expandKuaishou } from './lib/kuaishou.js';
 
@@ -199,6 +200,14 @@ const server = http.createServer(async (req, res) => {
       } finally {
         inFlight.set(ip, Math.max(0, (inFlight.get(ip) || 1) - 1));
       }
+    }
+
+    if (pathname === '/api/live-status') {
+      const raw = url.searchParams.get('rooms') || '';
+      const keys = raw.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 30);
+      if (!keys.length) return sendJson(res, 400, { error: '缺少房间列表' });
+      const data = await resolveStatuses(keys);
+      return sendJson(res, 200, data);
     }
 
     if (pathname === '/api/expand-douyin' || pathname === '/api/expand-kuaishou') {
