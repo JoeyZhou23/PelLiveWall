@@ -1,0 +1,237 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Readable } from 'node:stream';
+import { ResolveError, UA, request } from './lib/http.js';
+import { isPlatform, resolveRoom } from './lib/resolve.js';
+import { expandDouyin } from './lib/douyin.js';
+import { expandKuaishou } from './lib/kuaishou.js';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(ROOT, 'public');
+const PORT = Number(process.env.PORT) || 3000;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+};
+
+const STREAM_HOST_SUFFIXES = [
+  'douyincdn.com', 'bytescm.com', 'bytetos.com',
+  'douyucdn.cn', 'edgesrv.com', 'douyu.com',
+  'huya.com', 'msstatic.com',
+  'kuaishou.com', 'kwaicdn.com', 'ksyuncdn.com', 'kuaishoucdn.com',
+];
+
+const REFERERS = {
+  douyin: 'https://live.douyin.com/',
+  douyu: 'https://www.douyu.com/',
+  huya: 'https://www.huya.com/',
+  kuaishou: 'https://live.kuaishou.com/',
+};
+
+const faultLog = [];
+const inFlight = new Map();
+const MAX_INFLIGHT_PER_IP = 20;
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+  });
+  res.end(body);
+}
+
+function readBody(req, limit = 16 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new ResolveError('请求体过大', 413));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function isTrustedStreamHost(hostname) {
+  const host = hostname.toLowerCase();
+  return STREAM_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+
+function serveStatic(req, res, pathname) {
+  let rel = decodeURIComponent(pathname);
+  if (rel === '/' || rel === '') rel = '/index.html';
+  const filePath = path.resolve(PUBLIC_DIR, `.${rel}`);
+  if (!filePath.startsWith(PUBLIC_DIR + path.sep) && filePath !== path.join(PUBLIC_DIR, 'index.html')) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+  fs.stat(filePath, (err, stat) => {
+    if (err || !stat.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    const headers = {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Content-Length': stat.size,
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+    };
+    if (req.method === 'HEAD') {
+      res.writeHead(200, headers);
+      res.end();
+      return;
+    }
+    res.writeHead(200, headers);
+    fs.createReadStream(filePath).pipe(res);
+  });
+}
+
+async function handleProxy(req, res, url) {
+  const target = url.searchParams.get('url');
+  const platform = url.searchParams.get('platform') || '';
+  let parsed;
+  try {
+    parsed = new URL(target || '');
+  } catch {
+    return sendJson(res, 400, { error: '无效的流地址' });
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return sendJson(res, 400, { error: '不支持的流协议' });
+  }
+  if (!isTrustedStreamHost(parsed.hostname)) {
+    return sendJson(res, 403, { error: '不允许代理该域名' });
+  }
+  const headers = {
+    'User-Agent': UA,
+    Referer: REFERERS[platform] || 'https://live.douyin.com/',
+    Accept: '*/*',
+  };
+  const range = req.headers.range;
+  if (range) headers.Range = range;
+  try {
+    const upstream = await request(parsed.href, { headers, timeout: 30000 });
+    if (!upstream.ok && upstream.status !== 206) {
+      return sendJson(res, 502, { error: `上游返回 HTTP ${upstream.status}` });
+    }
+    const outHeaders = {
+      'Content-Type': upstream.headers.get('content-type') || 'video/x-flv',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+      'Accept-Ranges': 'bytes',
+    };
+    for (const h of ['content-length', 'content-range', 'content-encoding']) {
+      const v = upstream.headers.get(h);
+      if (v) outHeaders[h] = v;
+    }
+    res.writeHead(upstream.status, outHeaders);
+    if (req.method === 'HEAD' || !upstream.body) {
+      res.end();
+      return;
+    }
+    Readable.fromWeb(upstream.body).pipe(res);
+  } catch (err) {
+    if (!res.headersSent) sendJson(res, 502, { error: err.message || '流代理失败' });
+    else res.end();
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const pathname = url.pathname;
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Range',
+    });
+    res.end();
+    return;
+  }
+
+  try {
+    if (pathname === '/health') {
+      return sendJson(res, 200, { ok: true, uptime: Math.floor(process.uptime()), faults: faultLog.length });
+    }
+
+    if (pathname === '/api/resolve') {
+      const platform = url.searchParams.get('platform') || '';
+      const room = url.searchParams.get('room') || '';
+      const session = url.searchParams.get('session') || '';
+      const refresh = url.searchParams.get('refresh') === '1';
+      if (!isPlatform(platform)) return sendJson(res, 400, { error: '不支持的平台' });
+      if (!/^[A-Za-z0-9_-]{1,80}$/.test(room)) return sendJson(res, 400, { error: '无效的房间号' });
+
+      const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+      const active = inFlight.get(ip) || 0;
+      if (active >= MAX_INFLIGHT_PER_IP) {
+        return sendJson(res, 429, { error: '请求过于频繁，请稍后重试' });
+      }
+      inFlight.set(ip, active + 1);
+      try {
+        const data = await resolveRoom(platform, room, { session, refresh });
+        return sendJson(res, 200, data);
+      } finally {
+        inFlight.set(ip, Math.max(0, (inFlight.get(ip) || 1) - 1));
+      }
+    }
+
+    if (pathname === '/api/expand-douyin' || pathname === '/api/expand-kuaishou') {
+      const code = url.searchParams.get('code') || '';
+      if (!/^[A-Za-z0-9_-]{1,80}$/.test(code)) return sendJson(res, 400, { error: '无效的短链接' });
+      const room = pathname.endsWith('douyin') ? await expandDouyin(code) : await expandKuaishou(code);
+      return sendJson(res, 200, { room });
+    }
+
+    if (pathname === '/api/client-error' && req.method === 'POST') {
+      try {
+        const raw = await readBody(req);
+        const data = JSON.parse(raw);
+        faultLog.push({ at: new Date().toISOString(), ...data });
+        if (faultLog.length > 200) faultLog.shift();
+      } catch {
+        // ignore malformed fault reports
+      }
+      return sendJson(res, 204, {});
+    }
+
+    if (pathname === '/proxy/stream') {
+      return handleProxy(req, res, url);
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      return sendJson(res, 405, { error: 'Method Not Allowed' });
+    }
+    serveStatic(req, res, pathname);
+  } catch (err) {
+    const status = err instanceof ResolveError ? err.status : 502;
+    const message = err?.message || '解析服务暂时不可用';
+    if (status >= 500) console.error('[error]', pathname, message);
+    sendJson(res, status, { error: message });
+  }
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`PEL监控室已启动: http://localhost:${PORT}`);
+});
