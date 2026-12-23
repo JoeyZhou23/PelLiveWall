@@ -1,6 +1,5 @@
 'use strict';
-const DEMO_ROOMS=['douyin:944858259435','douyin:595216696467','douyin:338283080359','douyin:979458660958'];
-const state={titlesHidden:false,columns:loadColumns(),activePanel:null,pageFullscreen:null,tiles:[],history:loadHistory(),sizes:loadSizes(),audio:loadAudio(),masterVolume:1,masterMuted:true,toastTimer:null,refreshingAll:false};
+const state={titlesHidden:false,columns:loadColumns(),activePanel:null,pageFullscreen:null,tiles:[],history:loadHistory(),presets:[],sizes:loadSizes(),audio:loadAudio(),masterVolume:1,masterMuted:true,toastTimer:null,refreshingAll:false};
 if(Number.isFinite(Number(state.audio.masterVolume)))state.masterVolume=Math.max(0,Math.min(1,Number(state.audio.masterVolume)));
 if(typeof state.audio.masterMuted==='boolean')state.masterMuted=state.audio.masterMuted;
 const $=s=>document.querySelector(s);
@@ -30,16 +29,16 @@ const PLATFORM_LABELS={douyin:'抖音',douyu:'斗鱼',huya:'虎牙',kuaishou:'�
 function roomRef(value,sessions){
   const text=String(value||'').trim();
   let m=text.match(/^(douyin|douyu|huya|kuaishou)[:：]([A-Za-z0-9_-]{1,80})$/i);
-  if(m){const platform=m[1].toLowerCase();return platform==='douyin'&&!/^\d{4,20}$/.test(m[2])?'':`${platform}:${m[2]}`}
+  if(m){const platform=m[1].toLowerCase();return `${platform}:${m[2]}`}
   if(/^\d{4,20}$/.test(text))return `douyin:${text}`;
   let url;try{url=new URL(text.startsWith('//')?`https:${text}`:/^https?:\/\//i.test(text)?text:`https://${text}`)}catch{return ''}
   if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.port)return '';
   const hosts={'live.douyin.com':'douyin','douyin.com':'douyin','www.douyin.com':'douyin','www.douyu.com':'douyu','douyu.com':'douyu','www.huya.com':'huya','huya.com':'huya','m.huya.com':'huya','live.kuaishou.com':'kuaishou','live.kuaishou.cn':'kuaishou','www.kuaishou.com':'kuaishou','kuaishou.com':'kuaishou'};
   if(!Object.prototype.hasOwnProperty.call(hosts,url.hostname))return '';
   const platform=hosts[url.hostname];
-  const pattern=platform==='douyin'?/^\/(?:follow\/live\/)?(\d{4,20})\/?$/:platform==='kuaishou'?/^\/(?:u|profile)\/([A-Za-z0-9_-]{1,80})\/?$/:/^\/([A-Za-z0-9_-]{1,80})\/?$/;
+  const pattern=platform==='douyin'?/^\/(?:follow\/live\/)?([A-Za-z0-9_-]{1,80})\/?$/:platform==='kuaishou'?/^\/(?:u|profile)\/([A-Za-z0-9_-]{1,80})\/?$/:/^\/([A-Za-z0-9_-]{1,80})\/?$/;
   const match=url.pathname.match(pattern);
-  if(!match||platform==='douyin'&&!/^\d{4,20}$/.test(match[1]))return '';
+  if(!match)return '';
   const key=`${platform}:${match[1]}`;
   const session=url.searchParams.get('room_id');
   if(platform==='douyin'&&sessions&&/^\d{10,20}$/.test(session))sessions.set(key,session);
@@ -1070,6 +1069,46 @@ function renderHistory(){
     const remove=document.createElement('button');remove.type='button';remove.className='history-remove';remove.textContent='×';remove.title='删除这条观看历史';remove.setAttribute('aria-label',`删除${PLATFORM_LABELS[ref.platform]}观看历史：${item.name||ref.room}`);remove.onclick=()=>removeHistory(item.key);
     row.append(platform,identity,button,remove);list.append(row);
   }
+  renderPresets();
+}
+function renderPresets(){
+  const section=$('#presetSection'),list=$('#presetList');
+  if(!section||!list)return;
+  if(!state.presets.length){section.hidden=true;return}
+  section.hidden=false;list.replaceChildren();
+  for(const item of state.presets){
+    const ref=refParts(item.key),active=state.tiles.some(s=>s.key===item.key);
+    const row=document.createElement('div');row.className='history-item preset-item';
+    const platform=document.createElement('span');platform.className='history-platform';platform.textContent=PLATFORM_LABELS[ref.platform];
+    const identity=document.createElement('div');identity.className='history-identity';
+    const name=document.createElement('strong');name.className='history-name';name.textContent=item.name;name.title=item.name;
+    const room=document.createElement('small');room.textContent=`房间 ${ref.room}`;room.title=room.textContent;
+    identity.append(name,room);
+    const button=document.createElement('button');button.type='button';button.textContent=active?'已添加':'+ 添加';button.disabled=active;
+    button.setAttribute('aria-label',`${active?'已添加':'添加'}${PLATFORM_LABELS[ref.platform]}直播间：${item.name}`);
+    button.onclick=()=>{if(addRooms([item.key]))$('#roomInput').focus({preventScroll:true})};
+    row.append(platform,identity,button);list.append(row);
+  }
+  const openAll=$('#openAllPresets');
+  if(openAll)openAll.disabled=state.presets.every(item=>state.tiles.some(s=>s.key===item.key));
+}
+async function loadPresets(){
+  try{
+    const response=await fetch('/presets.json',{cache:'no-cache'});
+    if(!response.ok)return;
+    const data=await response.json();
+    const rooms=Array.isArray(data?.rooms)?data.rooms:[];
+    const seen=new Set();
+    state.presets=[];
+    for(const item of rooms){
+      if(!item||typeof item!=='object')continue;
+      const key=roomRef(item.url||`${item.platform}:${item.room}`);
+      if(!key||seen.has(key))continue;
+      seen.add(key);
+      state.presets.push({key,name:String(item.name||refParts(key).room)});
+    }
+    renderPresets();
+  }catch{}
 }
 function setPageFullscreen(target){
   state.pageFullscreen?.classList.remove('page-fullscreen');
@@ -1153,7 +1192,7 @@ function browserZoomChanged(){
   layoutViewportScale=next;
   return changed;
 }
-new ResizeObserver(()=>{if(!browserZoomChanged())fitTiles()}).observe($('#grid'));setInterval(sample,1000);renderHistory();renderMixer();
+new ResizeObserver(()=>{if(!browserZoomChanged())fitTiles()}).observe($('#grid'));setInterval(sample,1000);renderHistory();renderMixer();loadPresets();
 const querySessions=new Map(),queryText=new URLSearchParams(location.search).get('rooms');
 const queryRooms=roomRefsFromText(queryText,querySessions);
 if(queryRooms.length){

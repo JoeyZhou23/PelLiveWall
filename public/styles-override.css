@@ -155,6 +155,13 @@ button,select,.interaction-link,.anchor-link{touch-action:manipulation}
 @media(any-pointer:coarse){.platform-directory-links a{min-height:44px}}
 @media(max-width:310px){.platform-directory-links{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #historyPanel .history-panel-toolbar{margin-top:4px}
+.preset-section{display:grid;gap:8px;padding:10px;border:1px solid var(--line);border-radius:6px;background:#1b272d}
+.preset-section .history-panel-toolbar{margin-top:0;color:var(--text);font-size:11px;font-weight:600}
+.preset-list{display:flex;flex-direction:column;gap:7px}
+.preset-list .history-item{background:#223139;border-color:var(--line);padding:8px 10px}
+.preset-list .history-item .history-platform{background:#293a43}
+.preset-list .history-item button:not(.history-remove){background:transparent}
+@media(any-pointer:coarse){.preset-list .history-item button{min-height:44px}.preset-section .history-panel-toolbar button{min-height:44px}}
 header{position:relative}
 .titles-toggle{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:4px 8px;border:1px solid var(--line);border-radius:5px;color:var(--text);font-size:12px;white-space:nowrap;cursor:pointer}
 .titles-toggle input{width:15px;height:15px;margin:0;accent-color:var(--accent)}

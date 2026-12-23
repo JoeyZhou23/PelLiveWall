@@ -1,0 +1,16 @@
+{
+  "rooms": [
+    { "name": "33", "platform": "douyu", "room": "283333", "url": "https://www.douyu.com/283333" },
+    { "name": "suk", "platform": "huya", "room": "791120", "url": "https://www.huya.com/791120" },
+    { "name": "吒宝", "platform": "kuaishou", "room": "zzzzzzzzboy", "url": "https://live.kuaishou.com/u/zzzzzzzzboy" },
+    { "name": "伞兵", "platform": "douyin", "room": "616604666133", "url": "https://live.douyin.com/616604666133" },
+    { "name": "阿兰", "platform": "douyin", "room": "34796108364", "url": "https://live.douyin.com/34796108364" },
+    { "name": "诚 c", "platform": "douyin", "room": "Mjc0525", "url": "https://live.douyin.com/Mjc0525" },
+    { "name": "猫猫", "platform": "douyin", "room": "24469530777", "url": "https://live.douyin.com/24469530777" },
+    { "name": "狼影", "platform": "douyin", "room": "328441559935", "url": "https://live.douyin.com/328441559935" },
+    { "name": "咚咚", "platform": "douyin", "room": "705555843294", "url": "https://live.douyin.com/705555843294" },
+    { "name": "任", "platform": "douyin", "room": "932068563417", "url": "https://live.douyin.com/932068563417" },
+    { "name": "ming", "platform": "douyin", "room": "6683709200", "url": "https://live.douyin.com/6683709200" },
+    { "name": "qc", "platform": "douyin", "room": "861383841310", "url": "https://live.douyin.com/861383841310" }
+  ]
+}

@@ -38,6 +38,10 @@
         <button id="addRoom" class="primary" type="submit">添加</button>
         <button id="clearInput" type="button" title="只清空输入框，不关闭直播间" aria-label="清空输入框">清空</button>
       </form>
+      <section id="presetSection" class="preset-section" aria-labelledby="presetLabel" hidden>
+        <div class="history-panel-toolbar"><span id="presetLabel">常用房间</span><button id="openAllPresets" type="button">全部打开</button></div>
+        <div id="presetList" class="preset-list"></div>
+      </section>
       <nav class="platform-directory" aria-labelledby="platformDirectoryLabel">
         <span id="platformDirectoryLabel">寻找主播</span>
         <div class="platform-directory-links">
