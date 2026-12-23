@@ -95,7 +95,11 @@ function serveStatic(req, res, pathname) {
     const headers = {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': stat.size,
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+      // HTML/JS/CSS/JSON change with every deploy, so browsers must revalidate
+      // them; otherwise a new index.html paired with a cached app.js hides new UI.
+      'Cache-Control': ['.html', '.js', '.css', '.json'].includes(ext)
+        ? 'no-cache'
+        : 'public, max-age=86400',
     };
     if (req.method === 'HEAD') {
       res.writeHead(200, headers);

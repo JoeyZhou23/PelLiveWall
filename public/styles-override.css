@@ -156,6 +156,7 @@ button,select,.interaction-link,.anchor-link{touch-action:manipulation}
 @media(max-width:310px){.platform-directory-links{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #historyPanel .history-panel-toolbar{margin-top:4px}
 .preset-section{display:grid;gap:8px;padding:10px;border:1px solid var(--line);border-radius:6px;background:#1b272d}
+.preset-section[hidden]{display:none}
 .preset-section .history-panel-toolbar{margin-top:0;color:var(--text);font-size:11px;font-weight:600}
 .preset-list{display:flex;flex-direction:column;gap:7px}
 .preset-list .history-item{background:#223139;border-color:var(--line);padding:8px 10px}
