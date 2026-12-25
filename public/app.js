@@ -1177,7 +1177,7 @@ async function pickBestLine(urls){
 }
 async function loadStreamBest(s,stream,{play=true}={}){
   if(stream.type!=='flv'||stream.proxied)return loadStream(s,stream,{play});
-  const urls=(Array.isArray(stream.urls)?stream.urls:[]).filter(u=>typeof u==='string'&&/^https?:\/\//i.test(u));
+  const urls=(Array.isArray(stream.urls)?stream.urls:[]).filter(u=>typeof u==='string'&&/^(https?:\/\/|\/proxy\/)/i.test(u));
   if(urls.length<2)return loadStream(s,stream,{play});
   const seq=(s.lineSeq=(s.lineSeq||0)+1);
   setStatus(s,'选择线路');
@@ -1225,7 +1225,9 @@ function loadStream(s,stream,{play=true}={}){
     else{s.wantsPlayback=false;applyAudio(s);setStatus(s,'已暂停');syncPlaybackButton(s)}
     return;
   }
-  const engine=mpegts.createPlayer({type:'flv',isLive:true,url:stream.url,cors:true},{enableWorker:true,enableWorkerForMSE:false,enableStashBuffer:s.platform==='douyu'||s.platform==='huya',stashInitialSize:s.platform==='douyu'||s.platform==='huya'?768*1024:undefined,lazyLoad:false,liveBufferLatencyChasing:false});
+  // mpegts.js fetches inside a Web Worker where relative URLs cannot be resolved.
+  const flvUrl=/^(https?:)?\/\//i.test(stream.url||'')?stream.url:new URL(stream.url,location.href).href;
+  const engine=mpegts.createPlayer({type:'flv',isLive:true,url:flvUrl,cors:true},{enableWorker:true,enableWorkerForMSE:false,enableStashBuffer:s.platform==='douyu'||s.platform==='huya',stashInitialSize:s.platform==='douyu'||s.platform==='huya'?768*1024:undefined,lazyLoad:false,liveBufferLatencyChasing:false});
   s.engine=engine;
   engine.on(mpegts.Events.ERROR,(_type,detail)=>{
     if(s.engine!==engine||s.disposed)return;
@@ -1240,7 +1242,8 @@ function loadStream(s,stream,{play=true}={}){
     }
     if(!stream.proxied&&/^https?:\/\//i.test(stream.url||'')){
       // Direct CDN may block cross-origin requests; fall back to the same-origin stream proxy once.
-      const proxy={...stream,url:`/proxy/stream?url=${encodeURIComponent(stream.url)}&platform=${encodeURIComponent(s.platform)}`,proxied:true};
+      const proxyUrl=new URL(`/proxy/stream?url=${encodeURIComponent(stream.url)}&platform=${encodeURIComponent(s.platform)}`,location.href).href;
+      const proxy={...stream,url:proxyUrl,proxied:true};
       reportFault('playback_proxy_fallback',s,String(detail));
       setTimeout(()=>{if(!s.disposed&&s.engine===engine&&s.selected===stream)loadStream(s,proxy,{play:s.wantsPlayback!==false})},0);
       return;

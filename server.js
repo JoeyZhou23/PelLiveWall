@@ -120,6 +120,96 @@ function serveStatic(req, res, pathname) {
   });
 }
 
+// 虎牙直播 FLV 在部分出口线路上由上游按 3~7 秒切片下发（每次连接只给一段就 EOF），
+// 且重复请求同一地址会返回「滑动窗口」内的重叠片段（时间戳从同一起点开始）。
+// 代理层按 FLV tag 边界对齐去重后续接，输出时间戳严格递增的连续 FLV，
+// 播放器不再每隔几秒就「连接中断」。
+const STITCH_MAX_MS = 4 * 60 * 1000;
+const STITCH_MAX_ROUNDS = 240;
+const FLV_HEADER_BYTES = 13;
+
+function waitDrainOrClose(res) {
+  return new Promise((resolve) => {
+    const done = () => {
+      res.off('drain', done);
+      res.off('close', done);
+      resolve();
+    };
+    res.once('drain', done);
+    res.once('close', done);
+  });
+}
+
+async function writeToClient(res, chunk) {
+  if (res.destroyed || res.writableEnded) return false;
+  if (!res.write(chunk)) await waitDrainOrClose(res);
+  return !res.destroyed && !res.writableEnded;
+}
+
+function parseFlvTags(buf) {
+  const tags = [];
+  let pos = FLV_HEADER_BYTES;
+  while (pos + 15 <= buf.length) {
+    const type = buf[pos];
+    const size = buf.readUIntBE(pos + 1, 3);
+    const ts = buf.readUIntBE(pos + 4, 3) | (buf[pos + 7] << 24);
+    const end = pos + 11 + size;
+    if (end + 4 > buf.length || buf.readUInt32BE(end) !== 11 + size) break;
+    const key = `${ts}|${type}|${size}|${buf.subarray(pos + 11, Math.min(pos + 19, end)).toString('hex')}`;
+    tags.push({ raw: buf.subarray(pos, end + 4), ts, key });
+    pos = end + 4;
+  }
+  return tags;
+}
+
+// 返回本轮是否向客户端写入了新数据，供主循环决定是否需要短暂等待。
+async function pipeStitchedRound(upstream, res, stitchState) {
+  if (!upstream.body) return false;
+  const chunks = [];
+  const reader = Readable.fromWeb(upstream.body);
+  for await (const raw of reader) {
+    if (res.destroyed || res.writableEnded) {
+      reader.destroy();
+      return false;
+    }
+    chunks.push(Buffer.isBuffer(raw) ? raw : Buffer.from(raw));
+  }
+  reader.destroy();
+  const buf = Buffer.concat(chunks);
+  if (buf.length < FLV_HEADER_BYTES + 15 || buf.subarray(0, 4).toString('latin1') !== 'FLV\x01') {
+    return (await writeToClient(res, buf)) && buf.length > 0;
+  }
+  const tags = parseFlvTags(buf);
+  if (!tags.length) return false;
+  let out;
+  if (!stitchState.started) {
+    out = [buf.subarray(0, FLV_HEADER_BYTES), ...tags.map((t) => t.raw)];
+  } else {
+    const at = tags.findIndex((t) => t.key === stitchState.lastKey);
+    let start = at >= 0 ? at + 1 : (tags[tags.length - 1].ts > stitchState.lastTs ? 0 : -1);
+    if (start < 0 || start >= tags.length) return false;
+    out = tags.slice(start).map((t) => t.raw);
+  }
+  const last = tags[tags.length - 1];
+  if (!(await writeToClient(res, Buffer.concat(out)))) return false;
+  stitchState.started = true;
+  stitchState.lastKey = last.key;
+  stitchState.lastTs = last.ts;
+  return true;
+}
+
+async function pipeUpstream(upstream, res) {
+  if (!upstream.body) return;
+  const reader = Readable.fromWeb(upstream.body);
+  await new Promise((resolve) => {
+    const done = () => { reader.destroy(); resolve(); };
+    reader.on('error', done);
+    reader.on('end', done);
+    res.on('close', done);
+    reader.pipe(res);
+  });
+}
+
 async function handleProxy(req, res, url) {
   const target = url.searchParams.get('url');
   const platform = url.searchParams.get('platform') || '';
@@ -142,30 +232,52 @@ async function handleProxy(req, res, url) {
   };
   const range = req.headers.range;
   if (range) headers.Range = range;
+  const stitch = platform === 'huya' && !range && /\.flv(?:$|\?)/i.test(parsed.pathname);
+  const startedAt = Date.now();
+  const stitchState = { started: false, lastKey: '', lastTs: -1 };
+  let round = 0;
   try {
-    const upstream = await request(parsed.href, { headers, timeout: 30000 });
-    if (!upstream.ok && upstream.status !== 206) {
-      return sendJson(res, 502, { error: `上游返回 HTTP ${upstream.status}` });
+    while (!res.destroyed && !res.writableEnded) {
+      const upstream = await request(parsed.href, { headers, timeout: 30000 });
+      if (!upstream.ok && upstream.status !== 206) {
+        if (!res.headersSent) sendJson(res, 502, { error: `上游返回 HTTP ${upstream.status}` });
+        else res.end();
+        return;
+      }
+      if (!res.headersSent) {
+        const outHeaders = {
+          'Content-Type': upstream.headers.get('content-type') || 'video/x-flv',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store',
+          'Accept-Ranges': 'bytes',
+        };
+        if (!stitch) {
+          for (const h of ['content-length', 'content-range', 'content-encoding']) {
+            const v = upstream.headers.get(h);
+            if (v) outHeaders[h] = v;
+          }
+        }
+        res.writeHead(upstream.status, outHeaders);
+        if (req.method === 'HEAD' || !upstream.body) {
+          res.end();
+          return;
+        }
+      }
+      if (stitch) {
+        const wrote = await pipeStitchedRound(upstream, res, stitchState);
+        if (res.destroyed || res.writableEnded) break;
+        round += 1;
+        if (round >= STITCH_MAX_ROUNDS || Date.now() - startedAt >= STITCH_MAX_MS) break;
+        if (!wrote && round >= 3) await new Promise((r) => setTimeout(r, 250));
+      } else {
+        pipeUpstream(upstream, res);
+        break;
+      }
     }
-    const outHeaders = {
-      'Content-Type': upstream.headers.get('content-type') || 'video/x-flv',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-store',
-      'Accept-Ranges': 'bytes',
-    };
-    for (const h of ['content-length', 'content-range', 'content-encoding']) {
-      const v = upstream.headers.get(h);
-      if (v) outHeaders[h] = v;
-    }
-    res.writeHead(upstream.status, outHeaders);
-    if (req.method === 'HEAD' || !upstream.body) {
-      res.end();
-      return;
-    }
-    Readable.fromWeb(upstream.body).pipe(res);
+    if (!res.writableEnded) res.end();
   } catch (err) {
     if (!res.headersSent) sendJson(res, 502, { error: err.message || '流代理失败' });
-    else res.end();
+    else if (!res.writableEnded) res.end();
   }
 }
 
