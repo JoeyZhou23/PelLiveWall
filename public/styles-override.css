@@ -338,3 +338,25 @@ header nav .panel-trigger[aria-expanded="true"]{border-color:#648c96;background:
 .tilebar{flex-shrink:0}
 .video-wrap{flex:none;min-height:0;aspect-ratio:var(--picture-ratio,16/9)}
 .video-wrap video,.video-wrap .split-picture{position:absolute;inset:0;width:100%;height:100%}
+
+/* Narrow tiles: the minimum width is now 220px (160px for portrait pictures),
+   so compact the title bar and player controls instead of overflowing them. */
+.tile{container-type:inline-size}
+@container (max-width:270px){
+  .tilebar{gap:3px;padding:5px;height:44px}
+  .platform,.status{display:none}
+  .anchor-profile{flex-basis:22px;width:22px;height:22px}
+  .avatar-fallback{font-size:10px}
+  .anchor-link{gap:4px;padding-right:2px}
+  .anchor-name{font-size:11px}
+  .room-name{font-size:9px}
+  .tilebar .refresh{width:22px;height:22px;padding:2px}
+  .tilebar .refresh svg{width:14px;height:14px}
+  .close{font-size:16px;line-height:16px;padding:0 3px}
+  .controls{gap:2px;padding:14px 22px 4px 4px}
+  .controls button,.controls select{height:25px;font-size:10px;line-height:18px;padding:2px 4px}
+  .controls .quality-select{max-width:64px}
+  .controls .interaction-link{height:25px;line-height:18px;padding:2px 3px}
+  .controls .interaction-label{display:none}
+  .size-label{right:16px;bottom:4px}
+}

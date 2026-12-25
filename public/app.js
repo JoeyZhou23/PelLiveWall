@@ -3,6 +3,10 @@ const state={titlesHidden:false,columns:loadColumns(),activePanel:null,pageFulls
 if(Number.isFinite(Number(state.audio.masterVolume)))state.masterVolume=Math.max(0,Math.min(1,Number(state.audio.masterVolume)));
 if(typeof state.audio.masterMuted==='boolean')state.masterMuted=state.audio.masterMuted;
 const $=s=>document.querySelector(s);
+// 画面最小宽度：常规画面 220px，竖屏画面（视频宽高比<1）可再缩到 160px；
+// 自动分栏仍按 300px 的舒适宽度计算列数，避免默认布局突然变密。
+const MIN_TILE_WIDTH=220,MIN_PORTRAIT_WIDTH=160,AUTO_COLUMN_MIN=300;
+const minWidthFor=s=>s?.pictureRatio<1?MIN_PORTRAIT_WIDTH:MIN_TILE_WIDTH;
 function loadHistory(){
   try{
     const saved=localStorage.getItem('pel-watch-history-v2');
@@ -17,7 +21,7 @@ function loadHistory(){
     return [...rooms.values()].slice(0,30);
   }catch{return []}
 }
-function loadSizes(){try{const value=JSON.parse(localStorage.getItem('pel-watch-sizes-v1')||'{}');return Object.fromEntries(Object.entries(value||{}).filter(([,width])=>Number.isFinite(width)&&width>=300&&width<=1200))}catch{return{}}}
+function loadSizes(){try{const value=JSON.parse(localStorage.getItem('pel-watch-sizes-v1')||'{}');return Object.fromEntries(Object.entries(value||{}).filter(([,width])=>Number.isFinite(width)&&width>=MIN_PORTRAIT_WIDTH&&width<=1200))}catch{return{}}}
 function loadColumns(){try{const value=Number(localStorage.getItem('pel-watch-columns-v1'));return Number.isInteger(value)&&value>=1&&value<=4?value:0}catch{return 0}}
 function loadPresetCollapsed(){try{return localStorage.getItem('pel-preset-collapsed-v1')==='1'}catch{return false}}
 function storeLocal(key,value){try{localStorage.setItem(key,JSON.stringify(value))}catch{toast('本机记录未能保存，当前页面仍可使用')}}
@@ -106,7 +110,7 @@ function rememberAnchor(s,name){
 function layoutMetrics(){
   const available=$('#grid').clientWidth||300;
   const gap=parseFloat(getComputedStyle($('#grid')).columnGap)||0;
-  const maxColumns=Math.max(1,Math.min(4,Math.floor((available+gap)/(300+gap))));
+  const maxColumns=Math.max(1,Math.min(4,Math.floor((available+gap)/(AUTO_COLUMN_MIN+gap))));
   return {available,gap,maxColumns};
 }
 function widthFor(s){
@@ -120,14 +124,14 @@ function widthFor(s){
     const tallSlots=Math.min(portraits,Math.max(1,slots-Math.min(cards.length-portraits,slots-1)));
     const wideSlots=slots-tallSlots;
     const usable=available-(slots-1)*gap;
-    const tallWidth=Math.max(300,Math.floor(usable*.6/(wideSlots+tallSlots*.6)));
+    const tallWidth=Math.max(MIN_PORTRAIT_WIDTH,Math.floor(usable*.6/(wideSlots+tallSlots*.6)));
     const wideWidth=Math.floor((usable-tallSlots*tallWidth)/wideSlots);
-    if(wideWidth>=300)return s.pictureRatio<1?tallWidth:wideWidth;
+    if(wideWidth>=MIN_TILE_WIDTH)return s.pictureRatio<1?tallWidth:wideWidth;
   }
-  return Math.floor((available-(columns-1)*gap)/columns);
+  return Math.max(minWidthFor(s),Math.floor((available-(columns-1)*gap)/columns));
 }
 function applyWidth(s,showLabel=false,available=Infinity){
-  s.width=Math.max(300,Math.min(1200,Math.round(s.width)));
+  s.width=Math.max(minWidthFor(s),Math.min(1200,Math.round(s.width)));
   const width=`${s.width}px`;
   if(s.tile.style.width!==width)s.tile.style.setProperty('width',width,'important');
   if(showLabel){s.sizeLabel.textContent=`${Math.min(s.width,available)}px`;s.sizeLabel.hidden=false}
@@ -381,7 +385,7 @@ function renderMixer(){const list=$('#mixerList');if(!list)return;list.replaceCh
 function cancelResolve(s){s.request?.abort();s.request=null}
 function disposeTile(s){if(state.pageFullscreen===s.tile)setPageFullscreen(null);s.disposed=true;stopSplitDrawing(s);removeCameraView(s);s.disposeReorder?.();s.disposeGestures?.();cancelResolve(s);stopTile(s);releaseAudioGain(s)}
 function stopTile(s){
-  invalidatePlay(s);s.playbackError=false;clearTimeout(s.controlsTimer);clearTimeout(s.reconnectTimer);s.reconnectTimer=null;
+  invalidatePlay(s);s.playbackError=false;clearTimeout(s.controlsTimer);clearTimeout(s.reconnectTimer);s.reconnectTimer=null;clearTimeout(s.tokenTimer);s.tokenTimer=null;s.stalledFor=0;
   s.clearSplitPictures?.();
   const engine=s.engine;s.engine=null;
   s.streamAudio?.destroy();s.streamAudio=null;
@@ -407,7 +411,7 @@ function setupResize(s){
   };
   const flush=()=>{
     frame=0;if(!session)return;
-    const next=Math.min(session.available,1200,Math.max(Math.min(300,session.available),Math.round(session.pending)));
+    const min=Math.min(minWidthFor(s),session.available);const next=Math.min(session.available,1200,Math.max(min,Math.round(session.pending)));
     if(!session.changed&&Math.abs(next-session.width)<1)return;
     if(!session.changed){
       // A resize changes the available space for every following card. Keep
@@ -454,7 +458,7 @@ function setupResize(s){
     if(event.key==='Enter'||event.key===' '){s.customWidth=false;delete state.sizes[s.key];fitTiles();saveSizes();s.sizeLabel.hidden=true;return}
     const width=begin();if(width===null)return;
     const step=event.shiftKey?64:24;
-    const next=event.key==='Home'?300:event.key==='End'?1200:width+(['ArrowRight','ArrowDown'].includes(event.key)?step:-step);
+    const min=Math.min(minWidthFor(s),layoutMetrics().available);const next=event.key==='Home'?min:event.key==='End'?1200:width+(['ArrowRight','ArrowDown'].includes(event.key)?step:-step);
     update(next);finish();
   });
   s.resize={begin,update,finish};
@@ -850,7 +854,7 @@ function createTile(key,index,roomSession){const ref=refParts(key);
   const nameLabel=document.createElement('span');nameLabel.className='anchor-name';nameLabel.textContent=name.textContent;nameLabel.title=name.title;name.replaceWith(nameLabel);
   profile.replaceWith(profileBox);anchorLink.append(profileBox,identity);tile.querySelector('.status').before(anchorLink);
   const remembered=state.audio.rooms?.[key]||{};
-  const s={key,room:ref.room,platform:ref.platform,index,tile,video:tile.querySelector('video'),name:tile.querySelector('.room-name'),anchorName:tile.querySelector('.anchor-name'),avatar:tile.querySelector('.anchor-avatar'),avatarFallback:tile.querySelector('.avatar-fallback'),status:tile.querySelector('.status'),loader:tile.querySelector('.loader'),errorEl:tile.querySelector('.tile-error'),quality:tile.querySelector('.quality-select'),pauseButton:tile.querySelector('.pause'),muteButton:tile.querySelector('.mute'),resizeHandle:tile.querySelector('.resize-handle'),sizeLabel:tile.querySelector('.size-label'),width:state.sizes[key]||widthFor({customWidth:false}),customWidth:Boolean(state.sizes[key]),volume:Number.isFinite(remembered.volume)?Math.max(0,Math.min(1,remembered.volume)):.65,muted:remembered.muted!==false,streams:[],selected:null,engine:null,wantsPlayback:true,playPending:false,playVersion:0,lastTime:0,frames:0,consecutive:0,reconnectAttempts:0,reconnectTimer:null,lastFaultSignature:'',lastFaultAt:0};
+  const s={key,room:ref.room,platform:ref.platform,index,tile,video:tile.querySelector('video'),name:tile.querySelector('.room-name'),anchorName:tile.querySelector('.anchor-name'),avatar:tile.querySelector('.anchor-avatar'),avatarFallback:tile.querySelector('.avatar-fallback'),status:tile.querySelector('.status'),loader:tile.querySelector('.loader'),errorEl:tile.querySelector('.tile-error'),quality:tile.querySelector('.quality-select'),pauseButton:tile.querySelector('.pause'),muteButton:tile.querySelector('.mute'),resizeHandle:tile.querySelector('.resize-handle'),sizeLabel:tile.querySelector('.size-label'),width:state.sizes[key]||widthFor({customWidth:false}),customWidth:Boolean(state.sizes[key]),volume:Number.isFinite(remembered.volume)?Math.max(0,Math.min(1,remembered.volume)):.65,muted:remembered.muted!==false,streams:[],selected:null,engine:null,wantsPlayback:true,playPending:false,playVersion:0,lastTime:0,frames:0,consecutive:0,reconnectAttempts:0,reconnectTimer:null,tokenTimer:null,stalledFor:0,lastFaultSignature:'',lastFaultAt:0};
   s.roomSession=roomSession;s.viewMode='full';s.mainStreams=[];
   s.video.addEventListener('loadedmetadata',()=>updatePictureRatios(s));
   s.video.addEventListener('resize',()=>updatePictureRatios(s));
@@ -998,6 +1002,27 @@ async function loadStreamBest(s,stream,{play=true}={}){
   const url=picked||urls[0];
   return loadStream(s,{...stream,url,lineUrls:urls,lineIndex:Math.max(0,urls.indexOf(url))},{play});
 }
+function autoReconnect(s,reason){
+  if(s.disposed||s.request||s.reconnectTimer)return false;
+  const limit=s.platform==='huya'?3:s.platform==='douyu'?2:0;
+  if(!limit||(s.reconnectAttempts||0)>=limit)return false;
+  s.reconnectAttempts=(s.reconnectAttempts||0)+1;
+  reportFault(reason,s,'auto reconnect '+s.reconnectAttempts+'/'+limit);
+  s.reconnectTimer=setTimeout(()=>{s.reconnectTimer=null;if(!s.disposed)resolveTile(s,true)},1200);
+  return true;
+}
+// 虎牙播放 token（wsTime）约 5 分钟过期，到期前 45 秒主动刷新解析，避免看一会儿就断流。
+function scheduleTokenRefresh(s,stream){
+  clearTimeout(s.tokenTimer);s.tokenTimer=null;
+  const expiresAt=Number(stream?.expiresAt)||0;
+  if(s.platform!=='huya'||!expiresAt)return;
+  const delay=Math.min(10*60*1000,Math.max(15000,expiresAt-Date.now()-45000));
+  s.tokenTimer=setTimeout(()=>{
+    s.tokenTimer=null;
+    if(s.disposed||s.selected!==stream||s.request||!s.engine||s.wantsPlayback===false)return;
+    resolveTile(s,true,{preservePlayback:true});
+  },delay);
+}
 function loadStream(s,stream,{play=true}={}){
   if(stream.type==='flv'&&!canPlayFlv()){
     const fallback=s.streams.find(candidate=>candidate.type==='hls'&&canPlayNativeHls(s.video));
@@ -1005,7 +1030,7 @@ function loadStream(s,stream,{play=true}={}){
     else {reportFault('flv_unsupported',s,'no_native_hls_fallback');throw Error('当前浏览器不支持 FLV，该直播没有可用的原生 HLS 播放源')}
   }
   if(stream.type==='hls'&&!canPlayNativeHls(s.video)){reportFault('hls_unsupported',s,'native_hls_unavailable');throw Error('当前浏览器不支持原生 HLS 播放')}
-  stopTile(s);s.audioError='';s.nativeAudioFallback=false;s.selected=stream;s.quality.value=stream.id;s.errorEl.hidden=true;setStatus(s,'连接中');
+  stopTile(s);s.audioError='';s.nativeAudioFallback=false;s.selected=stream;s.quality.value=stream.id;s.errorEl.hidden=true;setStatus(s,'连接中');scheduleTokenRefresh(s,stream);
   if(s.viewMode==='full')s.mainQuality=stream.quality;else s.splitQuality=stream.quality;
   const v=s.video;v.muted=true;
   if(stream.type==='hls'){
@@ -1015,7 +1040,7 @@ function loadStream(s,stream,{play=true}={}){
     else{s.wantsPlayback=false;applyAudio(s);setStatus(s,'已暂停');syncPlaybackButton(s)}
     return;
   }
-  const engine=mpegts.createPlayer({type:'flv',isLive:true,url:stream.url,cors:true},{enableWorker:true,enableWorkerForMSE:false,enableStashBuffer:s.platform==='douyu',stashInitialSize:s.platform==='douyu'?768*1024:undefined,lazyLoad:false,liveBufferLatencyChasing:false});
+  const engine=mpegts.createPlayer({type:'flv',isLive:true,url:stream.url,cors:true},{enableWorker:true,enableWorkerForMSE:false,enableStashBuffer:s.platform==='douyu'||s.platform==='huya',stashInitialSize:s.platform==='douyu'||s.platform==='huya'?768*1024:undefined,lazyLoad:false,liveBufferLatencyChasing:false});
   s.engine=engine;
   engine.on(mpegts.Events.ERROR,(_type,detail)=>{
     if(s.engine!==engine||s.disposed)return;
@@ -1037,10 +1062,7 @@ function loadStream(s,stream,{play=true}={}){
     }
     s.playbackError=true;const copy=friendlyError(detail);s.errorEl.textContent=copy.message;s.errorEl.hidden=false;setStatus(s,copy.status);
     reportFault('playback_failed',s,detail);
-    if(s.platform==='douyu'&&s.reconnectAttempts<2&&!s.reconnectTimer){
-      s.reconnectAttempts+=1;
-      s.reconnectTimer=setTimeout(()=>{s.reconnectTimer=null;if(!s.disposed)resolveTile(s,true)},1200);
-    }
+    autoReconnect(s,'playback_reconnect');
   });
   engine.attachMediaElement(v);
   if(appleMobileAudio){
@@ -1079,9 +1101,15 @@ function sample(){
     v.dataset.decodedFrames=String(frames);
     const advancing=!v.paused&&v.readyState>=2&&time>s.lastTime&&frames>s.frames;
     s.consecutive=advancing?s.consecutive+1:0;s.lastTime=time;s.frames=frames;
-    if(advancing){s.playbackError=false;s.reconnectAttempts=0;s.errorEl.hidden=true;setStatus(s,'播放中','playing')}
-    else if(v.ended){s.errorEl.textContent='播放连接已结束，暂时没有画面；请点击“重连”再试。';s.errorEl.hidden=false;setStatus(s,'连接中断');s.quality.title='播放源已结束，请重连';continue}
-    else if(!s.playbackError&&!s.playPending)setStatus(s,v.paused?pausedLabel(s):'正在缓冲');
+    if(advancing){s.playbackError=false;if(s.consecutive>=3)s.reconnectAttempts=0;s.stalledFor=0;s.errorEl.hidden=true;setStatus(s,'播放中','playing')}
+    else if(v.ended){s.errorEl.textContent='播放连接已结束，暂时没有画面；请点击“重连”再试。';s.errorEl.hidden=false;setStatus(s,'连接中断');s.quality.title='播放源已结束，请重连';autoReconnect(s,'playback_ended');continue}
+    else{
+      if(!s.playbackError&&!s.playPending)setStatus(s,v.paused?pausedLabel(s):'正在缓冲');
+      if(!v.paused&&s.wantsPlayback!==false&&!s.playbackError&&!s.reconnectTimer){
+        s.stalledFor=(s.stalledFor||0)+1;
+        if(s.stalledFor>=15){s.stalledFor=0;autoReconnect(s,'playback_stalled')}
+      }else s.stalledFor=0;
+    }
     syncPlaybackButton(s);
     s.quality.title=`${v.videoWidth||'—'}×${v.videoHeight||'—'} · ${time.toFixed(1)}s · ${s.consecutive>2?'稳定':'缓冲'}`;
   }
