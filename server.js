@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { ResolveError, UA, request } from './lib/http.js';
-import { isPlatform, resolveRoom } from './lib/resolve.js';
+import { isPlatform, resolveReplay, resolveReplays, resolveRoom, supportsReplays } from './lib/resolve.js';
 import { resolveStatuses } from './lib/status.js';
 import { expandDouyin } from './lib/douyin.js';
 import { expandKuaishou } from './lib/kuaishou.js';
@@ -28,7 +28,7 @@ const MIME = {
 
 const STREAM_HOST_SUFFIXES = [
   'douyincdn.com', 'bytescm.com', 'bytetos.com',
-  'douyucdn.cn', 'edgesrv.com', 'douyu.com',
+  'douyucdn.cn', 'douyucdn2.cn', 'edgesrv.com', 'douyu.com',
   'huya.com', 'msstatic.com',
   'kuaishou.com', 'kwaicdn.com', 'ksyuncdn.com', 'kuaishoucdn.com',
 ];
@@ -39,6 +39,14 @@ const REFERERS = {
   huya: 'https://www.huya.com/',
   kuaishou: 'https://live.kuaishou.com/',
 };
+
+// 回放内容来自独立的点播站点：斗鱼回放要带 v.douyu.com 的来源页。
+function refererFor(platform, hostname) {
+  const host = String(hostname || '').toLowerCase();
+  if (platform === 'douyu' && (host.endsWith('douyucdn2.cn') || host.endsWith('v.douyu.com'))) return 'https://v.douyu.com/';
+  if (platform === 'huya' && (host.endsWith('videoal.cdn.huya.com') || host.includes('videotx'))) return 'https://v.huya.com/';
+  return REFERERS[platform] || 'https://www.huya.com/';
+}
 
 const faultLog = [];
 const inFlight = new Map();
@@ -129,7 +137,7 @@ async function handleProxy(req, res, url) {
   }
   const headers = {
     'User-Agent': UA,
-    Referer: REFERERS[platform] || 'https://live.douyin.com/',
+    Referer: refererFor(platform, parsed.hostname),
     Accept: '*/*',
   };
   const range = req.headers.range;
@@ -157,6 +165,67 @@ async function handleProxy(req, res, url) {
     Readable.fromWeb(upstream.body).pipe(res);
   } catch (err) {
     if (!res.headersSent) sendJson(res, 502, { error: err.message || '流代理失败' });
+    else res.end();
+  }
+}
+
+// 回放 HLS 清单代理：回放源多为 http 明文且不允许跨域，统一由本站取清单，
+// 并把分片地址重写为同源的 /proxy/stream，浏览器侧 hls.js 即可正常拉取。
+async function handleHlsProxy(req, res, url) {
+  const target = url.searchParams.get('url');
+  const platform = url.searchParams.get('platform') || '';
+  let parsed;
+  try {
+    parsed = new URL(target || '');
+  } catch {
+    return sendJson(res, 400, { error: '无效的回放清单地址' });
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return sendJson(res, 400, { error: '不支持的流协议' });
+  }
+  if (!isTrustedStreamHost(parsed.hostname)) {
+    return sendJson(res, 403, { error: '不允许代理该域名' });
+  }
+  try {
+    const upstream = await request(parsed.href, {
+      headers: {
+        'User-Agent': UA,
+        Referer: refererFor(platform, parsed.hostname),
+        Accept: '*/*',
+      },
+      timeout: 20000,
+    });
+    if (!upstream.ok) return sendJson(res, 502, { error: `回放清单返回 HTTP ${upstream.status}` });
+    const text = await upstream.text();
+    if (!text.trimStart().startsWith('#EXTM3U')) return sendJson(res, 502, { error: '回放清单格式异常' });
+    const rewrite = (uri) => {
+      let absolute;
+      try {
+        absolute = new URL(uri, parsed).href;
+      } catch {
+        return uri;
+      }
+      // 嵌套清单（多码率 master playlist）继续走 /proxy/hls 重写，分片走 /proxy/stream 透传。
+      const endpoint = /\.m3u8(?:$|\?)/i.test(absolute) ? '/proxy/hls' : '/proxy/stream';
+      return `${endpoint}?url=${encodeURIComponent(absolute)}&platform=${encodeURIComponent(platform)}`;
+    };
+    const rewritten = text
+      .split(/\r?\n/)
+      .map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return line;
+        if (trimmed.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (_m, uri) => `URI="${rewrite(uri)}"`);
+        return rewrite(trimmed);
+      })
+      .join('\n');
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+    });
+    res.end(req.method === 'HEAD' ? '' : rewritten);
+  } catch (err) {
+    if (!res.headersSent) sendJson(res, 502, { error: err.message || '回放清单代理失败' });
     else res.end();
   }
 }
@@ -200,6 +269,29 @@ const server = http.createServer(async (req, res) => {
       } finally {
         inFlight.set(ip, Math.max(0, (inFlight.get(ip) || 1) - 1));
       }
+    }
+
+    if (pathname === '/api/replays') {
+      const platform = url.searchParams.get('platform') || '';
+      const room = url.searchParams.get('room') || '';
+      const refresh = url.searchParams.get('refresh') === '1';
+      if (!supportsReplays(platform)) return sendJson(res, 400, { error: '该平台暂不支持回放' });
+      if (!/^[A-Za-z0-9_-]{1,80}$/.test(room)) return sendJson(res, 400, { error: '无效的房间号' });
+      const data = await resolveReplays(platform, room, { refresh });
+      return sendJson(res, 200, data);
+    }
+
+    if (pathname === '/api/replay') {
+      const platform = url.searchParams.get('platform') || '';
+      const id = url.searchParams.get('id') || '';
+      if (!supportsReplays(platform)) return sendJson(res, 400, { error: '该平台暂不支持回放' });
+      if (!/^[A-Za-z0-9_-]{1,60}$/.test(id)) return sendJson(res, 400, { error: '无效的回放编号' });
+      const data = await resolveReplay(platform, id);
+      return sendJson(res, 200, data);
+    }
+
+    if (pathname === '/proxy/hls') {
+      return handleHlsProxy(req, res, url);
     }
 
     if (pathname === '/api/live-status') {
