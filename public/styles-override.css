@@ -360,3 +360,28 @@ header nav .panel-trigger[aria-expanded="true"]{border-color:#648c96;background:
   .controls .interaction-label{display:none}
   .size-label{right:16px;bottom:4px}
 }
+
+/* 直播中 / 回放中标识、回放场次选择 */
+.mode-badge{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;height:18px;padding:0 6px;border:0;border-radius:9px;background:#2b3a42;color:var(--muted);font-size:9px;font-weight:600;line-height:18px;letter-spacing:.02em;white-space:nowrap;cursor:pointer}
+.mode-badge[hidden]{display:none}
+.mode-badge[data-mode="live"]{background:#3a2226;color:#ff8a8a}
+.mode-badge[data-mode="live"]::before{content:"";width:5px;height:5px;flex:0 0 5px;border-radius:50%;background:#ff5252;animation:preset-pulse 1.6s ease-out infinite}
+.mode-badge[data-mode="replay"]{background:#3b2f1c;color:#ffb45c}
+.mode-badge[data-mode="replay"]::before{content:"";width:5px;height:5px;flex:0 0 5px;border-radius:50%;background:currentColor}
+.mode-badge[data-mode="live"]:hover,.mode-badge[data-mode="replay"]:hover{filter:brightness(1.15)}
+.mode-badge:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.controls .replay-select{width:auto;max-width:168px;margin:0;text-overflow:ellipsis}
+.controls .replay-select[hidden]{display:none}
+.controls .replay-select:disabled{opacity:.65}
+.replay-select option{background:#182329;color:#fff}
+.preset-state[data-state="replay"]{color:#ffb45c;font-weight:600}
+.preset-state[data-state="replay"]::before{opacity:1;background:currentColor}
+.preset-summary[data-tone="replay"]{color:#ffb45c;font-weight:600}
+.preset-list .history-item[data-replay="true"]{border-color:#544326;background:#2a2620}
+@container (max-width:440px){.controls .replay-select{max-width:124px}}
+@container (max-width:270px){
+  .mode-badge{height:16px;padding:0 4px;font-size:8px;line-height:16px}
+  .controls .replay-select{max-width:88px;padding:2px 3px}
+}
+@container (max-width:230px){.mode-badge[data-mode="live"]{display:none}}
+@media(prefers-reduced-motion:reduce){.mode-badge[data-mode="live"]::before{animation:none}}
