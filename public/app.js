@@ -383,7 +383,7 @@ function setMasterVolume(value){state.masterVolume=Math.max(0,Math.min(1,(Number
 function toggleMasterMute(){state.masterMuted=!state.masterMuted;state.tiles.forEach(applyAudio);saveAudio();syncMixer()}
 function renderMixer(){const list=$('#mixerList');if(!list)return;list.replaceChildren();state.tiles.forEach(s=>{const row=document.createElement('div');row.className='mixer-row';row.dataset.roomKey=s.key;const head=document.createElement('div');head.className='mixer-row-head';const identity=document.createElement('div');identity.className='mixer-identity';const index=document.createElement('span');index.className='mixer-index';index.textContent=String(s.index+1).padStart(2,'0');const title=document.createElement('strong');title.textContent=s.anchorName.textContent==='正在获取主播…'?`${PLATFORM_LABELS[s.platform]} · 房间 ${s.room}`:s.anchorName.textContent;title.title=title.textContent;const status=document.createElement('span');status.className='mixer-status';status.textContent=s.status.textContent;identity.append(index,title,status);const mute=document.createElement('button');mute.type='button';mute.className='mixer-mute';mute.textContent=s.muted?'开声':'静音';mute.onclick=()=>toggleRoomMute(s);head.append(identity,mute);const controls=document.createElement('div');controls.className='mixer-row-controls';const range=document.createElement('input');range.className='mixer-range';range.type='range';range.min='0';range.max='100';range.step='1';range.value=String(Math.round(s.volume*100));range.setAttribute('aria-label',`音量 ${title.textContent}`);const number=document.createElement('input');number.className='mixer-number';number.type='number';number.min='0';number.max='100';number.step='1';number.value=String(Math.round(s.volume*100));number.setAttribute('aria-label',`音量百分比 ${title.textContent}`);const applyValue=value=>setRoomVolume(s,value);range.oninput=e=>applyValue(e.target.value);number.onchange=e=>applyValue(e.target.value);number.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();number.blur()}};controls.append(range,number);row.append(head,controls);list.append(row)});syncMixer()}
 function cancelResolve(s){s.request?.abort();s.request=null}
-function disposeTile(s){if(state.pageFullscreen===s.tile)setPageFullscreen(null);s.disposed=true;stopSplitDrawing(s);removeCameraView(s);s.disposeReorder?.();s.disposeGestures?.();cancelResolve(s);stopTile(s);releaseAudioGain(s)}
+function disposeTile(s){if(state.pageFullscreen===s.tile)setPageFullscreen(null);s.disposed=true;s.replaySeq=(s.replaySeq||0)+1;s.replayPlaySeq=(s.replayPlaySeq||0)+1;stopSplitDrawing(s);removeCameraView(s);s.disposeReorder?.();s.disposeGestures?.();cancelResolve(s);stopTile(s);releaseAudioGain(s)}
 function stopTile(s){
   invalidatePlay(s);s.playbackError=false;clearTimeout(s.controlsTimer);clearTimeout(s.reconnectTimer);s.reconnectTimer=null;clearTimeout(s.tokenTimer);s.tokenTimer=null;s.stalledFor=0;
   s.clearSplitPictures?.();
@@ -846,7 +846,7 @@ function changeViewMode(s,mode){
   if(chosen)loadStreamBest(s,chosen);
 }
 function createTile(key,index,roomSession){const ref=refParts(key);
-  const tile=document.createElement('article');tile.className='tile';tile.innerHTML=`<div class="tilebar"><span class="tile-index">0${index+1}</span><span class="platform">${PLATFORM_LABELS[ref.platform]}</span><a class="anchor-profile" target="_blank" rel="noopener" aria-label="打开主播原直播间"><span class="avatar-fallback" aria-hidden="true">播</span><img class="anchor-avatar" alt="" referrerpolicy="no-referrer" hidden></a><div class="room-identity"><a class="anchor-name" target="_blank" rel="noopener">正在获取主播…</a><span class="room-name">公开直播间</span></div><span class="status">解析中</span><button class="refresh icon-control" type="button" title="重新连接" aria-label="重新连接"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5"/></svg></button><button class="close" title="移除这个窗口" aria-label="移除这个窗口">×</button></div><div class="video-wrap" tabindex="0" aria-label="直播画面，空格播放或暂停"><video playsinline webkit-playsinline muted></video><div class="video-overlay"><span class="loader"></span><span class="tile-error" hidden></span></div><div class="controls" role="group" aria-label="播放器操作"><button class="primary-control pause icon-control" type="button" aria-label="播放"></button><button class="mute icon-control" type="button" aria-label="开启声音"></button><span class="control-spacer"></span><select class="quality-select" aria-label="清晰度"><option>等待解析</option></select><button class="refresh-float" type="button">重连</button><button class="remove-float" type="button">移除</button><a class="interaction-link" target="_blank" rel="noopener" title="在新标签页打开原直播间" aria-label="原站互动"><span class="interaction-label">原站互动</span> <span class="interaction-arrow" aria-hidden="true">↗</span></a><button class="fullscreen icon-control" type="button" title="全屏" aria-label="全屏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button></div></div><span class="size-label" hidden></span><span class="resize-handle" role="button" tabindex="0" aria-label="调整窗口大小，方向键调整，回车恢复自动尺寸" title="拖动调整大小"></span>`;
+  const tile=document.createElement('article');tile.className='tile';tile.innerHTML=`<div class="tilebar"><span class="tile-index">0${index+1}</span><span class="platform">${PLATFORM_LABELS[ref.platform]}</span><button class="mode-badge" type="button" hidden title="直播状态"></button><a class="anchor-profile" target="_blank" rel="noopener" aria-label="打开主播原直播间"><span class="avatar-fallback" aria-hidden="true">播</span><img class="anchor-avatar" alt="" referrerpolicy="no-referrer" hidden></a><div class="room-identity"><a class="anchor-name" target="_blank" rel="noopener">正在获取主播…</a><span class="room-name">公开直播间</span></div><span class="status">解析中</span><button class="refresh icon-control" type="button" title="重新连接" aria-label="重新连接"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5"/></svg></button><button class="close" title="移除这个窗口" aria-label="移除这个窗口">×</button></div><div class="video-wrap" tabindex="0" aria-label="直播画面，空格播放或暂停"><video playsinline webkit-playsinline muted></video><div class="video-overlay"><span class="loader"></span><span class="tile-error" hidden></span></div><div class="controls" role="group" aria-label="播放器操作"><button class="primary-control pause icon-control" type="button" aria-label="播放"></button><button class="mute icon-control" type="button" aria-label="开启声音"></button><span class="control-spacer"></span><select class="replay-select" aria-label="回放场次" hidden></select><select class="quality-select" aria-label="清晰度"><option>等待解析</option></select><button class="refresh-float" type="button">重连</button><button class="remove-float" type="button">移除</button><a class="interaction-link" target="_blank" rel="noopener" title="在新标签页打开原直播间" aria-label="原站互动"><span class="interaction-label">原站互动</span> <span class="interaction-arrow" aria-hidden="true">↗</span></a><button class="fullscreen icon-control" type="button" title="全屏" aria-label="全屏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button></div></div><span class="size-label" hidden></span><span class="resize-handle" role="button" tabindex="0" aria-label="调整窗口大小，方向键调整，回车恢复自动尺寸" title="拖动调整大小"></span>`;
   $('#grid').append(tile);
   const profile=tile.querySelector('.anchor-profile'),identity=tile.querySelector('.room-identity'),name=tile.querySelector('.anchor-name');
   const anchorLink=document.createElement('a');anchorLink.className='anchor-link';anchorLink.target='_blank';anchorLink.rel='noopener';anchorLink.setAttribute('aria-label','打开主播原直播间');anchorLink.title='打开主播原直播间';
@@ -854,7 +854,7 @@ function createTile(key,index,roomSession){const ref=refParts(key);
   const nameLabel=document.createElement('span');nameLabel.className='anchor-name';nameLabel.textContent=name.textContent;nameLabel.title=name.title;name.replaceWith(nameLabel);
   profile.replaceWith(profileBox);anchorLink.append(profileBox,identity);tile.querySelector('.status').before(anchorLink);
   const remembered=state.audio.rooms?.[key]||{};
-  const s={key,room:ref.room,platform:ref.platform,index,tile,video:tile.querySelector('video'),name:tile.querySelector('.room-name'),anchorName:tile.querySelector('.anchor-name'),avatar:tile.querySelector('.anchor-avatar'),avatarFallback:tile.querySelector('.avatar-fallback'),status:tile.querySelector('.status'),loader:tile.querySelector('.loader'),errorEl:tile.querySelector('.tile-error'),quality:tile.querySelector('.quality-select'),pauseButton:tile.querySelector('.pause'),muteButton:tile.querySelector('.mute'),resizeHandle:tile.querySelector('.resize-handle'),sizeLabel:tile.querySelector('.size-label'),width:state.sizes[key]||widthFor({customWidth:false}),customWidth:Boolean(state.sizes[key]),volume:Number.isFinite(remembered.volume)?Math.max(0,Math.min(1,remembered.volume)):.65,muted:remembered.muted!==false,streams:[],selected:null,engine:null,wantsPlayback:true,playPending:false,playVersion:0,lastTime:0,frames:0,consecutive:0,reconnectAttempts:0,reconnectTimer:null,tokenTimer:null,stalledFor:0,lastFaultSignature:'',lastFaultAt:0};
+  const s={key,room:ref.room,platform:ref.platform,index,tile,video:tile.querySelector('video'),name:tile.querySelector('.room-name'),anchorName:tile.querySelector('.anchor-name'),avatar:tile.querySelector('.anchor-avatar'),avatarFallback:tile.querySelector('.avatar-fallback'),status:tile.querySelector('.status'),loader:tile.querySelector('.loader'),errorEl:tile.querySelector('.tile-error'),quality:tile.querySelector('.quality-select'),replaySelect:tile.querySelector('.replay-select'),modeBadge:tile.querySelector('.mode-badge'),mode:'',replayCurrent:'',replays:[],replaysState:'idle',activeReplay:null,pendingReplayId:null,roomName:'',roomNameTitle:'',replaySeq:0,replayPlaySeq:0,replayRetries:0,pauseButton:tile.querySelector('.pause'),muteButton:tile.querySelector('.mute'),resizeHandle:tile.querySelector('.resize-handle'),sizeLabel:tile.querySelector('.size-label'),width:state.sizes[key]||widthFor({customWidth:false}),customWidth:Boolean(state.sizes[key]),volume:Number.isFinite(remembered.volume)?Math.max(0,Math.min(1,remembered.volume)):.65,muted:remembered.muted!==false,streams:[],selected:null,engine:null,wantsPlayback:true,playPending:false,playVersion:0,lastTime:0,frames:0,consecutive:0,reconnectAttempts:0,reconnectTimer:null,tokenTimer:null,stalledFor:0,lastFaultSignature:'',lastFaultAt:0};
   s.roomSession=roomSession;s.viewMode='full';s.mainStreams=[];
   s.video.addEventListener('loadedmetadata',()=>updatePictureRatios(s));
   s.video.addEventListener('resize',()=>updatePictureRatios(s));
@@ -874,6 +874,8 @@ function createTile(key,index,roomSession){const ref=refParts(key);
   tile.querySelector('.pause').onclick=()=>{togglePlayback(s);s.showControls()};
   tile.querySelector('.mute').onclick=()=>toggleRoomMute(s);
   s.quality.onchange=()=>{const next=s.streams.find(x=>x.id===s.quality.value);if(next)loadStreamBest(s,next)};
+  s.replaySelect.onchange=()=>selectReplayTile(s,s.replaySelect.value);
+  s.modeBadge.onclick=()=>{s.showControls?.();if(s.mode==='live'){toast('当前为直播中');return}if(s.replaySelect.hidden){toast(s.mode==='offline'?'当前没有可选的回放场次':'回放场次读取中，请稍候');return}try{s.replaySelect.focus({preventScroll:true});s.replaySelect.showPicker?.()}catch{s.replaySelect.focus({preventScroll:true})}};
   tile.querySelector('.refresh').onclick=()=>resolveTile(s,true);tile.querySelector('.refresh-float').onclick=()=>resolveTile(s,true);
   tile.querySelector('.fullscreen').onclick=()=>toggleFullscreen(tile);
   return s;
@@ -883,6 +885,7 @@ function populateQuality(s){s.quality.replaceChildren(...s.streams.map(x=>{const
 function labelQuality(q){return ({SD1:'标清',HD1:'高清',FULL_HD1:'超清',ORIGIN:'原画',sd:'标清',hd:'高清',ld:'流畅',md:'最低',uhd:'超清',origin:'原画'})[q]||q}
 function canPlayFlv(){return Boolean(window.mpegts?.getFeatureList?.().mseLivePlayback)}
 function canPlayNativeHls(video){return Boolean(video.canPlayType?.('application/vnd.apple.mpegurl')||video.canPlayType?.('application/x-mpegURL'))}
+function canPlayHls(video){return canPlayNativeHls(video)||Boolean(window.Hls&&typeof window.Hls.isSupported==='function'&&window.Hls.isSupported())}
 function reportClientFault(category,{tile=null,platform='',room='',detail='',viewMode=''}={}){
   if(typeof fetch!=='function')return;
   const now=Date.now(),signature=`${category}|${platform}|${room}|${detail}`;
@@ -913,8 +916,159 @@ function friendlyError(error){
 }
 function chooseStream(streams,preferred){return streams.find(x=>x.quality===preferred)||streams.find(x=>['SD1','标清','高清','流畅','sd','ld'].includes(String(x.quality)))||streams.find(x=>x.quality==='HD1')||streams[0]}
 function chooseSplitStream(streams,preferred){return [preferred,'uhd','origin','hd','sd','ld'].map(q=>streams.find(x=>x.quality===q)).find(Boolean)||streams[0]}
+const REPLAY_PLATFORMS=new Set(['huya','douyu']);
+function modeOf(value){return value==='replay'||value==='offline'?value:'live'}
+function formatDuration(seconds){
+  const total=Math.max(0,Math.round(Number(seconds)||0));
+  const h=Math.floor(total/3600),m=Math.floor((total%3600)/60),s=total%60;
+  return h?`${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`:`${m}:${String(s).padStart(2,'0')}`;
+}
+function replayOptionLabel(item,current){
+  const text=[item.time,item.title].filter(Boolean).join(' ')||'直播回放';
+  const short=text.length>46?`${text.slice(0,45)}…`:text;
+  return `${current?'▶ ':''}${short}${current?'（轮播中）':''}`;
+}
+function updateModeBadge(s){
+  const badge=s.modeBadge;if(!badge)return;
+  const mode=s.disposed||!s.mode?'':(s.activeReplay||s.mode==='replay')?'replay':s.mode==='live'?'live':'';
+  const label=mode==='replay'?'回放中':mode==='live'?'直播中':'';
+  badge.hidden=!label;
+  s.tile.dataset.mode=mode;
+  if(!label)return;
+  badge.textContent=label;badge.dataset.mode=mode;
+  badge.title=mode==='replay'?(s.replaySelect&&!s.replaySelect.hidden?'点击选择回放场次':'回放中'):'直播中';
+}
+function renderReplaySelect(s){
+  const select=s.replaySelect;if(!select||s.disposed)return;
+  const items=s.replays||[];
+  const show=REPLAY_PLATFORMS.has(s.platform)&&(s.mode==='replay'||s.mode==='offline')&&(items.length>0||s.replaysState==='loading'||Boolean(s.activeReplay));
+  select.hidden=!show;
+  if(!show){select.replaceChildren();updateModeBadge(s);return}
+  const pending=s.pendingReplayId??(s.activeReplay?String(s.activeReplay.id):'');
+  const make=(value,text,disabled=false)=>{const option=document.createElement('option');option.value=value;option.textContent=text;if(disabled)option.disabled=true;return option};
+  if(!items.length){
+    select.replaceChildren(make('',s.replaysState==='loading'?'读取回放场次…':s.replaysState==='error'?'场次读取失败':'暂无回放场次'));
+    select.disabled=true;select.title=select.options[0].textContent;updateModeBadge(s);return;
+  }
+  select.disabled=Boolean(s.pendingReplayId);
+  const options=[];
+  if(!pending){
+    if(s.mode==='replay')options.push(make('','当前回放'));
+    else options.push(make('',s.replaysState==='loading'?'读取回放场次…':'选择回放场次…',true));
+  }
+  for(const item of items)options.push(make(String(item.id),replayOptionLabel(item,String(item.id)===String(s.replayCurrent))));
+  select.replaceChildren(...options);
+  const wanted=pending&&[...select.options].some(option=>option.value===pending)?pending:'';
+  select.value=wanted;
+  const active=items.find(item=>String(item.id)===wanted);
+  select.title=active?`回放场次：${[active.time,active.title].filter(Boolean).join(' ')}${active.duration?' · '+formatDuration(active.duration):''}`:(s.mode==='offline'?'选择回放场次':'当前回放');
+  updateModeBadge(s);
+}
+async function loadReplayList(s,{refresh=false}={}){
+  if(!REPLAY_PLATFORMS.has(s.platform)||s.disposed)return s.replays;
+  const seq=(s.replaySeq=(s.replaySeq||0)+1);
+  if(s.replaysState!=='ready')s.replaysState='loading';
+  renderReplaySelect(s);
+  try{
+    const res=await fetch(`/api/replays?platform=${encodeURIComponent(s.platform)}&room=${encodeURIComponent(s.room)}${refresh?'&refresh=1':''}`);
+    const data=await res.json();
+    if(s.disposed||seq!==s.replaySeq)return s.replays;
+    if(!res.ok)throw Error(data.error||'回放场次读取失败');
+    s.replays=Array.isArray(data.replays)?data.replays:[];
+    s.replaysState='ready';
+    if(data.current&&!s.replayCurrent)s.replayCurrent=String(data.current);
+    if((s.anchorName.textContent==='正在获取主播…'||!s.anchorName.textContent)&&data.anchor?.name){renderAnchor(s,data);s.roomName=s.name.textContent;s.roomNameTitle=s.name.title}
+  }catch(error){
+    if(s.disposed||seq!==s.replaySeq)return s.replays;
+    s.replaysState='error';reportFault('replays_failed',s,error.message);
+  }
+  renderReplaySelect(s);
+  return s.replays;
+}
+async function selectReplayTile(s,id,{auto=false}={}){
+  if(s.disposed||!REPLAY_PLATFORMS.has(s.platform))return false;
+  const value=String(id||'');
+  if(!value){
+    if(s.mode!=='replay'||!s.mainStreams.length)return false;
+    s.replayPlaySeq=(s.replayPlaySeq||0)+1;s.pendingReplayId=null;s.activeReplay=null;s.replayRetries=0;
+    renderReplaySelect(s);
+    s.name.textContent=s.roomName||s.name.textContent;s.name.title=s.roomNameTitle||s.name.title;
+    populateQuality(s);
+    const chosen=chooseStream(s.streams,s.mainQuality);if(chosen)loadStreamBest(s,chosen);
+    return true;
+  }
+  const item=(s.replays||[]).find(entry=>String(entry.id)===value);
+  if(!item)return false;
+  if(!s.activeReplay||String(s.activeReplay.id)!==value)s.replayRetries=0;
+  const seq=(s.replayPlaySeq=(s.replayPlaySeq||0)+1);
+  s.pendingReplayId=value;renderReplaySelect(s);
+  setStatus(s,'读取回放');s.errorEl.hidden=true;
+  try{
+    const res=await fetch(`/api/replay?platform=${encodeURIComponent(s.platform)}&id=${encodeURIComponent(value)}`);
+    const data=await res.json();
+    if(s.disposed||seq!==s.replayPlaySeq)return false;
+    if(!res.ok)throw Error(data.error||'回放读取失败');
+    const streams=(data.streams||[]).filter(x=>x.type==='hls'&&canPlayHls(s.video)).map((x,i)=>({...x,id:`${s.platform}-replay-${i}`,replay:true}));
+    if(!streams.length)throw Error('该回放暂无可用播放源');
+    s.activeReplay={id:value,title:String(item.title||data.title||'直播回放'),time:item.time||'',duration:Number(data.duration||item.duration)||0};
+    s.pendingReplayId=null;s.split=null;s.mainStreams=streams;s.mainQuality='';
+    applyViewMode(s,'full');
+    populateQuality(s);
+    s.name.textContent=`回放 · ${s.activeReplay.title}`;
+    s.name.title=`${s.activeReplay.title}${s.activeReplay.time?' · '+s.activeReplay.time:''}${s.activeReplay.duration?' · '+formatDuration(s.activeReplay.duration):''}`;
+    renderReplaySelect(s);
+    loadStream(s,chooseStream(streams,'高清'));
+    return true;
+  }catch(error){
+    if(s.disposed||seq!==s.replayPlaySeq)return false;
+    const raw=String(error?.message||'');
+    reportFault('replay_failed',s,raw);
+    s.pendingReplayId=null;
+    const copy=friendlyError(error);
+    const message=/Failed to fetch|NetworkError|Load failed|fetch/i.test(raw)?copy.message:(raw.length>0&&raw.length<=48?raw:copy.message);
+    s.errorEl.textContent=`回放加载失败：${message}`;s.errorEl.hidden=false;s.quality.title='回放失败';setStatus(s,'回放失败');
+    renderReplaySelect(s);
+    return false;
+  }
+}
+function replayPlaylistUrl(s,stream){return `/proxy/hls?url=${encodeURIComponent(stream.url)}&platform=${encodeURIComponent(s.platform)}`}
+function mountReplayHls(s,stream,{play=true}={}){
+  const v=s.video,source=replayPlaylistUrl(s,stream),Hls=window.Hls;
+  const idle=()=>{s.wantsPlayback=false;applyAudio(s);setStatus(s,'已暂停');syncPlaybackButton(s)};
+  setStatus(s,'加载回放');
+  if(Hls&&typeof Hls.isSupported==='function'&&Hls.isSupported()){
+    const hls=new Hls({enableWorker:true,lowLatencyMode:false,backBufferLength:60,maxBufferLength:40,maxMaxBufferLength:120});
+    let started=false;
+    const engine={play:()=>v.play(),destroy:()=>{try{hls.destroy()}catch{}}};
+    s.engine=engine;s.nativeAudioFallback=false;
+    const begin=()=>{if(s.engine!==engine||s.disposed||started)return;started=true;if(play&&!s.playbackError&&s.wantsPlayback!==false)playTile(s,{initial:true});else idle()};
+    hls.on(Hls.Events.MANIFEST_PARSED,begin);
+    hls.on(Hls.Events.ERROR,(_event,data)=>{
+      if(s.engine!==engine||s.disposed||!data?.fatal||s.playbackError)return;
+      reportFault('replay_playback_failed',s,`${data.type||''}/${data.details||''}`);
+      if((s.replayRetries||0)<2){
+        s.replayRetries=(s.replayRetries||0)+1;
+        setStatus(s,'重试回放');
+        setTimeout(()=>{if(!s.disposed&&s.engine===engine&&s.selected===stream)loadStream(s,stream,{play:s.wantsPlayback!==false})},1400);
+        return;
+      }
+      s.playbackError=true;s.errorEl.textContent='回放加载失败，请切换其他场次或稍后重试。';s.errorEl.hidden=false;s.quality.title='回放失败';setStatus(s,'回放失败');
+    });
+    hls.attachMedia(v);hls.loadSource(source);
+    if(!play)idle();
+    return;
+  }
+  if(canPlayNativeHls(v)){
+    const engine={play:()=>v.play(),destroy:()=>{}};
+    s.engine=engine;s.nativeAudioFallback=appleMobileAudio;v.src=source;v.load();
+    if(play)playTile(s,{initial:true});else idle();
+    return;
+  }
+  throw Error('当前浏览器不支持原生 HLS 播放');
+}
 async function resolveTile(s,refresh=false,{preservePlayback=false}={}){
   cancelResolve(s);
+  if(!preservePlayback){s.activeReplay=null;s.pendingReplayId=null}
   const previousEngine=s.engine;
   const request=new AbortController();s.request=request;
   setStatus(s,'解析中');s.errorEl.hidden=true;s.quality.title='读取公开页…';
@@ -924,17 +1078,34 @@ async function resolveTile(s,refresh=false,{preservePlayback=false}={}){
     const value=await response.json();
     if(request.signal.aborted||s.disposed||s.request!==request)return false;
     if(!response.ok)throw Error(value.error||'公开页面暂时不可访问');
+    const mode=modeOf(value.mode);
+    s.mode=mode;s.replayCurrent=String(value.replayCurrent||'');
+    if(mode!=='replay'){s.replays=[];s.replaysState='idle'}
+    renderAnchor(s,value);s.roomName=s.name.textContent;s.roomNameTitle=s.name.title;
     const mainStreams=(value.streams||[]).filter(x=>x.type==='flv'||x.type==='hls').filter(x=>x.type==='flv'||canPlayNativeHls(s.video)).map((x,i)=>({...x,id:`${s.platform}-${i}`}));
-    if(!mainStreams.length)throw Error('没有可用播放源');
-    renderAnchor(s,value);
+    if(mode==='offline')throw Error('该公开直播间当前未开播');
+    if(mode==='live'&&!mainStreams.length)throw Error('没有可用播放源');
     s.mainStreams=mainStreams;
     const splitStreams=(canPlayFlv()?(value.split?.streams||[]).filter(x=>x.type==='flv'):[]).map((x,i)=>({...x,id:`${s.platform}-split-${i}`}));
-    s.split=splitStreams.length&&value.split?.regions?.game&&value.split?.regions?.camera?{regions:value.split.regions,streams:splitStreams}:null;
-    if(!s.split&&s.viewMode!=='full'){reportFault('split_missing',s,'resolver_response_without_split');toast('当前直播不支持拆分，已恢复完整画面')}
-    applyViewMode(s,s.viewMode);
-    populateQuality(s);const chosen=s.viewMode==='full'?chooseStream(s.streams,s.mainQuality):chooseSplitStream(s.streams,s.splitQuality);
-    loadStreamBest(s,chosen,{play:!preservePlayback||s.wantsPlayback!==false});s.quality.title=`${s.streams.length} 档 · ${chosen.host||'CDN'}`;
-    return true;
+    s.split=(mode!=='replay'&&splitStreams.length&&value.split?.regions?.game&&value.split?.regions?.camera)?{regions:value.split.regions,streams:splitStreams}:null;
+    if(!s.split&&s.viewMode!=='full'&&mode!=='replay'){reportFault('split_missing',s,'resolver_response_without_split');toast('当前直播不支持拆分，已恢复完整画面')}
+    applyViewMode(s,s.viewMode);renderReplaySelect(s);
+    if(mainStreams.length){
+      populateQuality(s);const chosen=s.viewMode==='full'?chooseStream(s.streams,s.mainQuality):chooseSplitStream(s.streams,s.splitQuality);
+      loadStreamBest(s,chosen,{play:!preservePlayback||s.wantsPlayback!==false});s.quality.title=`${s.streams.length} 档 · ${chosen.host||'CDN'}`;
+      if(mode==='replay')loadReplayList(s);
+      return true;
+    }
+    if(mode==='replay'&&REPLAY_PLATFORMS.has(s.platform)){
+      // 回放中但直播页未直接给出可播流（如斗鱼轮播）：用回放场次接口自动播放当前场次
+      const list=await loadReplayList(s);
+      if(request.signal.aborted||s.disposed||s.request!==request)return false;
+      const currentId=s.replayCurrent||list.find(item=>String(item.id)===s.replayCurrent)?.id||list[0]?.id||'';
+      if(currentId&&await selectReplayTile(s,String(currentId),{auto:true}))return true;
+      if(request.signal.aborted||s.disposed||s.request!==request)return false;
+      stopTile(s);s.errorEl.textContent='当前处于回放状态，但暂时取不到可播放的录像，请点击“重连”再试。';s.errorEl.hidden=false;s.quality.title='回放失败';setStatus(s,'回放失败');return false;
+    }
+    throw Error('没有可用播放源');
   }catch(error){
     if(request.signal.aborted||s.disposed||s.request!==request)return false;
     reportFault('resolve_failed',s,error.message);
@@ -946,7 +1117,20 @@ async function resolveTile(s,refresh=false,{preservePlayback=false}={}){
       return false;
     }
     stopTile(s);
+    if(copy.status==='未开播'&&REPLAY_PLATFORMS.has(s.platform)){
+      // 未开播的虎牙/斗鱼直播间依然可能有历史回放可以看
+      s.mode='offline';s.replayCurrent='';s.mainStreams=[];s.streams=[];s.split=null;s.activeReplay=null;s.pendingReplayId=null;
+      setStatus(s,'未开播');renderReplaySelect(s);
+      s.errorEl.textContent='该直播间当前未开播，可在控制条选择历史回放。';s.errorEl.hidden=false;s.quality.title='未开播';
+      const list=await loadReplayList(s);
+      if(request.signal.aborted||s.disposed||s.request!==request)return false;
+      if(s.replays.length)s.errorEl.textContent=`该直播间当前未开播，可选择 ${s.replays.length} 场历史回放。`;
+      else if(s.replaysState==='ready')s.errorEl.textContent='该直播间当前未开播，暂时没有可看的回放。';
+      renderReplaySelect(s);return false;
+    }
     if(s.anchorName.textContent==='正在获取主播…')s.anchorName.textContent='直播信息加载失败';
+    s.mode='';s.activeReplay=null;
+    updateModeBadge(s);renderReplaySelect(s);
     s.errorEl.textContent=copy.message;s.errorEl.hidden=false;s.quality.title=copy.status;setStatus(s,copy.status);return false;
   }finally{if(s.request===request)s.request=null}
 }
@@ -1003,7 +1187,7 @@ async function loadStreamBest(s,stream,{play=true}={}){
   return loadStream(s,{...stream,url,lineUrls:urls,lineIndex:Math.max(0,urls.indexOf(url))},{play});
 }
 function autoReconnect(s,reason){
-  if(s.disposed||s.request||s.reconnectTimer)return false;
+  if(s.disposed||s.request||s.reconnectTimer||s.activeReplay)return false;
   const limit=s.platform==='huya'?3:s.platform==='douyu'?2:0;
   if(!limit||(s.reconnectAttempts||0)>=limit)return false;
   s.reconnectAttempts=(s.reconnectAttempts||0)+1;
@@ -1015,7 +1199,7 @@ function autoReconnect(s,reason){
 function scheduleTokenRefresh(s,stream){
   clearTimeout(s.tokenTimer);s.tokenTimer=null;
   const expiresAt=Number(stream?.expiresAt)||0;
-  if(s.platform!=='huya'||!expiresAt)return;
+  if(s.platform!=='huya'||!expiresAt||s.activeReplay||stream?.replay)return;
   const delay=Math.min(10*60*1000,Math.max(15000,expiresAt-Date.now()-45000));
   s.tokenTimer=setTimeout(()=>{
     s.tokenTimer=null;
@@ -1029,10 +1213,11 @@ function loadStream(s,stream,{play=true}={}){
     if(fallback)stream=fallback;
     else {reportFault('flv_unsupported',s,'no_native_hls_fallback');throw Error('当前浏览器不支持 FLV，该直播没有可用的原生 HLS 播放源')}
   }
-  if(stream.type==='hls'&&!canPlayNativeHls(s.video)){reportFault('hls_unsupported',s,'native_hls_unavailable');throw Error('当前浏览器不支持原生 HLS 播放')}
+  if(stream.type==='hls'&&!canPlayHls(s.video)){reportFault('hls_unsupported',s,'hls_unavailable');throw Error('当前浏览器不支持原生 HLS 播放')}
   stopTile(s);s.audioError='';s.nativeAudioFallback=false;s.selected=stream;s.quality.value=stream.id;s.errorEl.hidden=true;setStatus(s,'连接中');scheduleTokenRefresh(s,stream);
   if(s.viewMode==='full')s.mainQuality=stream.quality;else s.splitQuality=stream.quality;
   const v=s.video;v.muted=true;
+  if(stream.type==='hls'&&stream.replay){mountReplayHls(s,stream,{play});return}
   if(stream.type==='hls'){
     const engine={play:()=>v.play(),destroy:()=>{}};
     s.engine=engine;s.nativeAudioFallback=appleMobileAudio;v.src=stream.url;v.load();
@@ -1086,7 +1271,7 @@ async function refreshAll(){
     // Resolve one room at a time to avoid overwhelming the upstream live-page service.
     const results=[];
     for(const room of rooms){
-      if(!room.disposed)results.push({room,ok:await resolveTile(room,true,{preservePlayback:true})});
+      if(!room.disposed)results.push({room,ok:await resolveTile(room,true,{preservePlayback:!room.activeReplay})});
     }
     const active=results.filter(result=>!result.room.disposed),success=active.filter(result=>result.ok).length;
     if(active.length)toast(success===active.length?`已刷新 ${success} 路`:`已刷新 ${success} 路，${active.length-success} 路刷新失败`);
@@ -1102,10 +1287,10 @@ function sample(){
     const advancing=!v.paused&&v.readyState>=2&&time>s.lastTime&&frames>s.frames;
     s.consecutive=advancing?s.consecutive+1:0;s.lastTime=time;s.frames=frames;
     if(advancing){s.playbackError=false;if(s.consecutive>=3)s.reconnectAttempts=0;s.stalledFor=0;s.errorEl.hidden=true;setStatus(s,'播放中','playing')}
-    else if(v.ended){s.errorEl.textContent='播放连接已结束，暂时没有画面；请点击“重连”再试。';s.errorEl.hidden=false;setStatus(s,'连接中断');s.quality.title='播放源已结束，请重连';autoReconnect(s,'playback_ended');continue}
+    else if(v.ended){if(s.activeReplay){s.errorEl.textContent='本场回放已播放完毕，可在控制条选择其他场次，或点击播放键重看。';s.errorEl.hidden=false;s.quality.title='回放已结束';setStatus(s,'回放结束');syncPlaybackButton(s);continue}s.errorEl.textContent='播放连接已结束，暂时没有画面；请点击“重连”再试。';s.errorEl.hidden=false;setStatus(s,'连接中断');s.quality.title='播放源已结束，请重连';autoReconnect(s,'playback_ended');continue}
     else{
       if(!s.playbackError&&!s.playPending)setStatus(s,v.paused?pausedLabel(s):'正在缓冲');
-      if(!v.paused&&s.wantsPlayback!==false&&!s.playbackError&&!s.reconnectTimer){
+      if(!v.paused&&s.wantsPlayback!==false&&!s.playbackError&&!s.reconnectTimer&&!s.activeReplay){
         s.stalledFor=(s.stalledFor||0)+1;
         if(s.stalledFor>=15){s.stalledFor=0;autoReconnect(s,'playback_stalled')}
       }else s.stalledFor=0;
@@ -1165,6 +1350,7 @@ function presetState(key){
   const status=state.presetStatus?.[key];
   if(!status)return {state:state.presetStatus?'unknown':'checking',label:state.presetStatus?'未知':'检测中',detail:''};
   if(status.live===true)return {state:'live',label:'直播中',detail:status.title||''};
+  if(status.replay===true)return {state:'replay',label:'回放中',detail:status.title||''};
   if(status.live===false)return {state:'offline',label:'未开播',detail:''};
   return {state:'unknown',label:'状态未知',detail:status.error||''};
 }
@@ -1182,9 +1368,13 @@ function renderPresets(){
     if(!state.presetStatus&&state.presetPolling){summary.hidden=false;summary.textContent='检测中…';summary.dataset.tone='muted'}
     else if(state.presetStatus){
       const liveCount=state.presets.filter(item=>state.presetStatus[item.key]?.live===true).length;
+      const replayCount=state.presets.filter(item=>state.presetStatus[item.key]?.replay===true).length;
       summary.hidden=false;
-      summary.textContent=liveCount?`${liveCount} 路直播中`:'均未开播';
-      summary.dataset.tone=liveCount?'live':'muted';
+      const parts=[];
+      if(liveCount)parts.push(`${liveCount} 路直播中`);
+      if(replayCount)parts.push(`${replayCount} 路回放中`);
+      summary.textContent=parts.length?parts.join(' · '):'均未开播';
+      summary.dataset.tone=liveCount?'live':replayCount?'replay':'muted';
     }else{summary.hidden=true;summary.textContent=''}
   }
   const openAll=$('#openAllPresets');
@@ -1193,7 +1383,7 @@ function renderPresets(){
   list.replaceChildren();
   for(const item of state.presets){
     const ref=refParts(item.key),active=state.tiles.some(s=>s.key===item.key),st=presetState(item.key);
-    const row=document.createElement('div');row.className='history-item preset-item';row.dataset.live=String(st.state==='live');
+    const row=document.createElement('div');row.className='history-item preset-item';row.dataset.live=String(st.state==='live');row.dataset.replay=String(st.state==='replay');
     const platform=document.createElement('span');platform.className='history-platform';platform.textContent=PLATFORM_LABELS[ref.platform];
     const identity=document.createElement('div');identity.className='history-identity';
     const nameRow=document.createElement('div');nameRow.className='preset-name-row';
